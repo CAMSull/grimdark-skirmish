@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { botStep } from '../bot/bot';
 import {
   PHASES, alive, allDeployed, cancelMove, canFight, charge, chargeBlockedReason, chargeTargets, coherencyBroken,
   confirmMove, coverFromTerrain, deployUnit, isHidden, endPhase, fight, fightTargets, fightableUnits, getUnit, isDestroyed, moveAllowance,
@@ -21,8 +22,10 @@ const PHASE_HELP: Record<string, string> = {
   fight: 'Units that charged fight first, then players alternate. Select a highlighted unit, click an enemy, then Fight. Models pile in and consolidate 3" automatically.',
 };
 
-export function GameScreen({ initial, onExit }: { initial: GameState; onExit: () => void }) {
+export function GameScreen({ initial, onExit, botPlayer }: { initial: GameState; onExit: () => void; botPlayer?: PlayerId }) {
   const [s, setS] = useState(initial);
+  const [botLabel, setBotLabel] = useState<string | null>(null);
+  const nextDelay = useRef(600); // pause before the bot's next action (longer after attacks so animations finish)
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [assign, setAssign] = useState<Record<string, string>>({});
@@ -33,6 +36,28 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
 
   const colors = [s.armies[0].color, s.armies[1].color];
   const me: PlayerId = s.phase === 'deployment' ? s.deployingPlayer : s.activePlayer;
+  // whose decision is it right now? (in the fight phase players alternate picking units)
+  const decider: PlayerId = s.phase === 'fight' && s.fight && s.fight.step !== 'done' ? s.fight.chooser : me;
+  const solo = botPlayer !== undefined;
+  const human: PlayerId = solo ? (botPlayer === 0 ? 1 : 0) : me;
+  const botTurn = solo && s.phase !== 'gameOver' && (s.phase === 'deployment'
+    ? s.deployingPlayer === botPlayer && s.units.some((u) => u.owner === botPlayer && !u.deployed)
+    : decider === botPlayer);
+  const playerName = (p: PlayerId) => (solo ? (p === botPlayer ? 'Bot' : 'You') : `Player ${p + 1}`);
+
+  // ---------------------------------------------------------- bot driver
+  useEffect(() => {
+    if (!botTurn || botPlayer === undefined) { setBotLabel(null); return; }
+    const t = window.setTimeout(() => {
+      const a = botStep(s, botPlayer);
+      if (!a) { setBotLabel(null); return; }
+      const attacked = a.state.nextEventId > s.nextEventId;
+      nextDelay.current = attacked ? 2600 : /done$/.test(a.label) ? 350 : 750;
+      setBotLabel(a.label);
+      setS(a.state);
+    }, nextDelay.current);
+    return () => window.clearTimeout(t);
+  }, [s, botTurn, botPlayer]);
   const selected = selectedId ? getUnit(s, selectedId) : null;
   const inspected = inspectId ? getUnit(s, inspectId) : null;
 
@@ -42,6 +67,7 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
   };
   const apply = (r: Result): boolean => {
     if (!r.ok) { flash(r.error); return false; }
+    nextDelay.current = r.state.nextEventId > s.nextEventId ? 2600 : 600;
     setS(r.state);
     return true;
   };
@@ -70,6 +96,7 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
   const onClickUnit = (id: string) => {
     const u = getUnit(s, id);
     setInspectId(id);
+    if (botTurn) return; // look but don't touch while the bot plays
     const fightPicker = s.phase === 'fight' ? s.fight?.chooser : undefined;
     const owner = fightPicker ?? me;
     if (u.owner === owner) {
@@ -92,7 +119,7 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
   };
 
   const onClickBoard = (p: Pt) => {
-    if (s.phase === 'deployment' && selected && !selected.deployed) {
+    if (!botTurn && s.phase === 'deployment' && selected && !selected.deployed) {
       if (apply(deployUnit(s, selected.id, p.x, p.y))) select(null);
       return;
     }
@@ -100,6 +127,7 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
   };
 
   const canDrag = (u: UnitState) => {
+    if (botTurn || (solo && u.owner === botPlayer)) return false;
     if (s.phase === 'deployment') return u.deployed;
     if (s.phase === 'movement') return u.owner === s.activePlayer && !!u.moveMode && !u.moved;
     return false;
@@ -111,7 +139,7 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
 
   // ---------------------------------------------------------- render
   const ocs = objectiveControl(s);
-  const armyUnits = s.units.filter((u) => u.owner === (s.phase === 'fight' && s.fight ? s.fight.chooser : me));
+  const armyUnits = s.units.filter((u) => u.owner === (solo ? human : s.phase === 'fight' && s.fight ? s.fight.chooser : me));
 
   return (
     <div className="game">
@@ -119,7 +147,7 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
         <button className="ghost" onClick={onExit}>⟵ Menu</button>
         <div className="round">{s.phase === 'deployment' ? 'Deployment' : `Round ${s.round}/${s.maxRounds}`}</div>
         <div className="turn" style={{ color: colors[me] }}>
-          Player {me + 1} · {s.armies[me].faction}
+          {solo ? (me === botPlayer ? "Bot's turn" : 'Your turn') : `Player ${me + 1}`} · {s.armies[me].faction}
         </div>
         {s.phase !== 'deployment' && s.phase !== 'gameOver' && (
           <div className="phases">
@@ -128,11 +156,13 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
         )}
         <div className="score">
           {[0, 1].map((p) => (
-            <span key={p} style={{ color: colors[p] }}>P{p + 1}: {s.vp[p]} VP · {s.cp[p]} CP</span>
+            <span key={p} style={{ color: colors[p] }}>{solo ? playerName(p as PlayerId) : `P${p + 1}`}: {s.vp[p]} VP · {s.cp[p]} CP</span>
           ))}
           <span className="muted">Obj: {ocs.map((o) => <b key={o.id} style={{ color: o.owner === null ? '#888' : colors[o.owner] }}>{o.id}</b>)}</span>
         </div>
-        {s.phase === 'deployment' ? (
+        {botTurn ? (
+          <span className="bot-badge">🤖 Bot is playing…</span>
+        ) : s.phase === 'deployment' ? (
           <button disabled={!allDeployed(s)} onClick={() => { if (apply(startBattle(s))) select(null); }}>Begin Battle</button>
         ) : s.phase !== 'gameOver' && (
           <button
@@ -161,14 +191,20 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
         </div>
 
         <aside className="side">
+          {botTurn && (
+            <section className="card bot-card">
+              <b>🤖 Bot ({s.armies[botPlayer!].faction})</b>
+              <p>{botLabel ?? 'Thinking…'}</p>
+            </section>
+          )}
           <section className="card help">
-            <b>{s.phase === 'fight' && s.fight && s.fight.step !== 'done' ? `Fight — Player ${s.fight.chooser + 1} picks` : s.phase.toUpperCase()}</b>
+            <b>{s.phase === 'fight' && s.fight && s.fight.step !== 'done' ? `Fight — ${playerName(s.fight.chooser)} ${solo && s.fight.chooser !== botPlayer ? 'pick' : 'picks'}` : s.phase.toUpperCase()}</b>
             <p>{PHASE_HELP[s.phase] ?? ''}</p>
             <p className="muted small">Right-click and drag anywhere to measure.</p>
           </section>
 
           <section className="card">
-            <div className="card-title">Player {(armyUnits[0]?.owner ?? me) + 1} units</div>
+            <div className="card-title">{solo ? 'Your units' : `Player ${(armyUnits[0]?.owner ?? me) + 1} units`}</div>
             <div className="roster">
               {armyUnits.map((u) => (
                 <button
@@ -206,7 +242,7 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
       {s.phase === 'gameOver' && (
         <div className="overlay">
           <div className="modal">
-            <h2>{s.winner === 'draw' ? 'Draw!' : `Player ${(s.winner as number) + 1} wins!`}</h2>
+            <h2>{s.winner === 'draw' ? 'Draw!' : solo ? (s.winner === botPlayer ? 'The bot wins!' : 'You win!') : `Player ${(s.winner as number) + 1} wins!`}</h2>
             <p>{s.armies[0].faction} {s.vp[0]} – {s.vp[1]} {s.armies[1].faction}</p>
             <button onClick={onExit}>Back to menu</button>
           </div>
@@ -217,8 +253,9 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
 
   // ---------------------------------------------------------- per-phase actions for the selected unit
   function renderActions() {
-    if (!selected) return null;
+    if (!selected || botTurn) return null;
     const u = selected;
+    if (solo && u.owner === botPlayer) return null;
     if (s.phase === 'deployment') {
       return u.deployed
         ? <p className="muted small">Deployed. Drag its models to adjust.</p>

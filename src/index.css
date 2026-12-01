@@ -27,7 +27,7 @@ select { background: var(--panel2); color: var(--text); border: 1px solid var(--
 
 .home { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; text-align: center; }
 .home h1 { font-size: clamp(32px, 7vw, 64px); letter-spacing: 0.12em; margin: 0; color: #d4af37; text-shadow: 0 2px 0 #000; }
-.home-buttons { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; margin: 24px 0; }
+.home-buttons { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; align-items: flex-start; margin: 24px 0; }
 button.big { font-size: 20px; padding: 18px 32px; min-width: 240px; display: flex; flex-direction: column; align-items: center; }
 button.big small { font-weight: 400; font-size: 12px; opacity: 0.8; text-transform: none; }
 
@@ -94,3 +94,10 @@ td { padding: 3px; text-align: center; border-bottom: 1px solid var(--border); }
   .main { flex-direction: column; }
   .side { width: 100%; border-left: none; border-top: 1px solid var(--border); }
 }
+
+.solo { display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.play-as { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.play-as button { text-transform: none; font-size: 13px; padding: 4px 10px; }
+.bot-badge { font-weight: 700; color: #fde68a; padding: 6px 12px; border: 1px solid #a16207; border-radius: 6px; background: rgba(161,98,7,0.2); }
+.bot-card { border-color: #a16207; background: rgba(161,98,7,0.15); }
+.bot-card p { margin: 6px 0 0; font-size: 14px; }

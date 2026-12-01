@@ -34,10 +34,25 @@ npm test           # engine tests (npx vitest run)
 ```
 src/engine/    rules engine — pure TypeScript, no UI (types, geometry/LOS/pathing, combat, game flow)
 src/data/      armies and maps (plain data, edit freely)
+src/bot/       single-player AI
 src/ui/        React UI + canvas board
 ```
 The engine never touches the UI: every action is `(state, …) => { ok, state } | { ok: false, error }`,
 and dice use a seeded RNG stored in the state. The bot (Phase 4) and online play will build on this.
+
+## Single player bot
+Pick **Single Player** on the home screen and choose which army you command; the bot plays the other.
+The bot (`src/bot/bot.ts`) is rules-based: it only uses the same engine actions a human can, one at a time,
+scoring its options each step:
+- **Deployment:** spreads units across the zone; melee and fast units forward, gunners into ruins.
+- **Movement:** classes each unit as melee or shooter. Melee units close on the nearest enemy; shooters take
+  objectives, hold ones they're on, and heavy weapons settle into ruins. Advances only when it won't need to
+  charge/shoot. Falls back from fights it's losing with shooting units.
+- **Shooting:** assigns each weapon to the target where its expected damage is worth the most (finishing
+  off units, killing dangerous ones), accounting for cover and avoiding obvious overkill.
+- **Charges:** weighs the 2D6 odds of making it against the damage it would deal and take.
+- **Fights:** picks the fighter/target pair with the best expected damage.
+It doesn't plan several turns ahead, screen, or bait, so expect a decent but beatable opponent.
 
 ## Terrain (11th edition style ruins)
 Each ruin is a **terrain area** (the dashed footprint); the walls drawn inside are just decoration.
