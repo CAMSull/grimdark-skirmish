@@ -1,0 +1,173 @@
+// Core data types for the rules engine. The engine is pure data + functions:
+// no rendering code lives here, so the same code can drive a bot or a network game later.
+
+export type PlayerId = 0 | 1;
+
+export type WeaponKeyword =
+  | { kind: 'assault' }
+  | { kind: 'heavy' }
+  | { kind: 'pistol' }
+  | { kind: 'torrent' }
+  | { kind: 'blast' }
+  | { kind: 'lethalHits' }
+  | { kind: 'devastatingWounds' }
+  | { kind: 'twinLinked' }
+  | { kind: 'sustainedHits'; value: number }
+  | { kind: 'rapidFire'; value: number }
+  | { kind: 'melta'; value: number };
+
+export interface Weapon {
+  name: string;
+  type: 'ranged' | 'melee';
+  range: number; // inches; 0 for melee
+  attacks: string; // "2", "D6", "D3+1", "2D6"
+  skill: number; // BS / WS, e.g. 3 means 3+
+  strength: number;
+  ap: number; // 0, -1, -2 ...
+  damage: string; // "1", "D6", "D3+1"
+  keywords: WeaponKeyword[];
+}
+
+export type UnitKeyword = 'Infantry' | 'Character' | 'Vehicle' | 'Monster' | 'Walker' | 'Fly';
+
+export interface ModelDef {
+  name: string;
+  count: number;
+  baseRadius: number; // inches
+  wounds?: number; // overrides unit W (e.g. sergeant / boss)
+  weapons: Weapon[];
+}
+
+export interface UnitDef {
+  id: string;
+  name: string;
+  keywords: UnitKeyword[];
+  move: number;
+  toughness: number;
+  save: number;
+  invuln?: number;
+  wounds: number;
+  leadership: number; // e.g. 6 means 6+
+  oc: number;
+  feelNoPain?: number;
+  models: ModelDef[];
+}
+
+export interface ArmyDef {
+  name: string;
+  faction: string;
+  color: string;
+  units: UnitDef[];
+}
+
+export interface Model {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  r: number;
+  wounds: number;
+  maxWounds: number;
+  weapons: Weapon[];
+  alive: boolean;
+}
+
+export interface UnitState {
+  id: string;
+  owner: PlayerId;
+  def: UnitDef;
+  models: Model[];
+  startingModels: number;
+  deployed: boolean;
+  // per-turn flags
+  moved: boolean;
+  advanced: boolean;
+  fellBack: boolean;
+  remainedStationary: boolean;
+  shot: boolean;
+  chargeAttempted: boolean;
+  charged: boolean;
+  fought: boolean;
+  advanceRoll?: number;
+  moveMode?: 'normal' | 'advance' | 'fallBack';
+  chargeTargets?: string[];
+  // persistent-ish
+  battleShocked: boolean;
+}
+
+export type Phase = 'deployment' | 'command' | 'movement' | 'shooting' | 'charge' | 'fight' | 'gameOver';
+
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface Building extends Rect {
+  name: string;
+}
+
+export interface Objective {
+  id: number;
+  x: number;
+  y: number;
+}
+
+export interface MapDef {
+  name: string;
+  width: number;
+  height: number;
+  buildings: Building[];
+  objectives: Objective[];
+  deployZones: [Rect, Rect];
+}
+
+export interface DieRoll {
+  value: number;
+  success: boolean;
+  rerolled?: boolean;
+}
+
+export interface DiceGroup {
+  label: string; // e.g. "Hit rolls (3+)"
+  dice: DieRoll[];
+}
+
+export interface LogEntry {
+  id: number;
+  player?: PlayerId;
+  text: string;
+  dice?: DiceGroup[];
+}
+
+export interface FightState {
+  // who picks the next unit to fight, and which step we're in
+  chooser: PlayerId;
+  step: 'fightsFirst' | 'remaining' | 'done';
+}
+
+export interface GameState {
+  map: MapDef;
+  armies: [ArmyDef, ArmyDef];
+  units: UnitState[];
+  phase: Phase;
+  activePlayer: PlayerId;
+  firstPlayer: PlayerId;
+  round: number;
+  maxRounds: number;
+  cp: [number, number];
+  vp: [number, number];
+  log: LogEntry[];
+  nextLogId: number;
+  rngState: number;
+  // deployment
+  deployingPlayer: PlayerId;
+  // movement snapshot: positions at start of the unit's move
+  moveOrigins: Record<string, { x: number; y: number }>;
+  // charge
+  pendingCharge?: { unitId: string; targetIds: string[]; roll: number };
+  fight?: FightState;
+  winner?: PlayerId | 'draw';
+  lastDice?: { title: string; groups: DiceGroup[] };
+}
