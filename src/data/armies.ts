@@ -38,7 +38,7 @@ export const SUPER_MARINES: ArmyDef = {
   color: '#3b82f6',
   units: [
     {
-      id: 'sm-captain', name: 'Captain', keywords: ['Infantry', 'Character'],
+      id: 'sm-captain', abbr: 'CPT', name: 'Captain', keywords: ['Infantry', 'Character'],
       move: 6, toughness: 4, save: 3, invuln: 4, wounds: 5, leadership: 6, oc: 1,
       models: [{
         name: 'Captain', count: 1, baseRadius: 0.8,
@@ -49,7 +49,7 @@ export const SUPER_MARINES: ArmyDef = {
       }],
     },
     {
-      id: 'sm-battle-a', name: 'Battle Squad Alpha', keywords: ['Infantry'],
+      id: 'sm-battle-a', abbr: 'BSA', name: 'Battle Squad Alpha', keywords: ['Infantry'],
       move: 6, toughness: 4, save: 3, wounds: 2, leadership: 6, oc: 2,
       models: [
         { name: 'Sergeant', count: 1, baseRadius: 0.63, weapons: [boltRifle, melee('Power fist', '3', 3, 8, -2, '2')] },
@@ -57,7 +57,7 @@ export const SUPER_MARINES: ArmyDef = {
       ],
     },
     {
-      id: 'sm-battle-b', name: 'Battle Squad Bravo', keywords: ['Infantry'],
+      id: 'sm-battle-b', abbr: 'BSB', name: 'Battle Squad Bravo', keywords: ['Infantry'],
       move: 6, toughness: 4, save: 3, wounds: 2, leadership: 6, oc: 2,
       models: [
         { name: 'Sergeant', count: 1, baseRadius: 0.63, weapons: [boltRifle, melee('Power sword', '4', 3, 5, -2, '1')] },
@@ -65,7 +65,7 @@ export const SUPER_MARINES: ArmyDef = {
       ],
     },
     {
-      id: 'sm-heavy', name: 'Heavy Fire Squad', keywords: ['Infantry'],
+      id: 'sm-heavy', abbr: 'HF', name: 'Heavy Fire Squad', keywords: ['Infantry'],
       move: 5, toughness: 4, save: 3, wounds: 2, leadership: 6, oc: 1,
       models: [
         { name: 'Sergeant', count: 1, baseRadius: 0.63, weapons: [boltRifle, marineCCW] },
@@ -74,7 +74,7 @@ export const SUPER_MARINES: ArmyDef = {
       ],
     },
     {
-      id: 'sm-assault', name: 'Jump Assault Squad', keywords: ['Infantry', 'Fly'],
+      id: 'sm-assault', abbr: 'JA', name: 'Jump Assault Squad', keywords: ['Infantry', 'Fly'],
       move: 12, toughness: 4, save: 3, wounds: 2, leadership: 6, oc: 1,
       models: [
         { name: 'Sergeant', count: 1, baseRadius: 0.63, weapons: [heavyBoltPistol, melee('Thunder hammer', '3', 4, 8, -2, '2', [kw.devastating])] },
@@ -82,7 +82,7 @@ export const SUPER_MARINES: ArmyDef = {
       ],
     },
     {
-      id: 'sm-walker', name: 'War Walker', keywords: ['Vehicle', 'Walker'],
+      id: 'sm-walker', abbr: 'WW', name: 'War Walker', keywords: ['Vehicle', 'Walker'],
       move: 6, toughness: 9, save: 2, wounds: 8, leadership: 6, oc: 3,
       models: [{
         name: 'War Walker', count: 1, baseRadius: 1.2,
@@ -100,8 +100,8 @@ export const SUPER_MARINES: ArmyDef = {
 const slugga = ranged('Slugga', 12, '1', 5, 4, 0, '1', [kw.pistol]);
 const choppa = melee('Choppa', '3', 3, 4, -1, '1');
 
-const brutes = (id: string, name: string, bossWeapon: ReturnType<typeof melee>) => ({
-  id, name, keywords: ['Infantry'] as ArmyDef['units'][number]['keywords'],
+const brutes = (id: string, abbr: string, name: string, bossWeapon: ReturnType<typeof melee>) => ({
+  id, abbr, name, keywords: ['Infantry'] as ArmyDef['units'][number]['keywords'],
   move: 6, toughness: 5, save: 5, wounds: 1, leadership: 7, oc: 2,
   models: [
     { name: 'Boss Brute', count: 1, baseRadius: 0.63, wounds: 2, weapons: [slugga, bossWeapon] },
@@ -115,7 +115,7 @@ export const GREENSKINS: ArmyDef = {
   color: '#65a30d',
   units: [
     {
-      id: 'gs-boss', name: 'Big Boss', keywords: ['Infantry', 'Character'],
+      id: 'gs-boss', abbr: 'BB', name: 'Big Boss', keywords: ['Infantry', 'Character'],
       move: 6, toughness: 6, save: 4, invuln: 5, wounds: 6, leadership: 6, oc: 1, feelNoPain: 6,
       models: [{
         name: 'Big Boss', count: 1, baseRadius: 1.0,
@@ -125,10 +125,10 @@ export const GREENSKINS: ArmyDef = {
         ],
       }],
     },
-    brutes('gs-mob-a', 'Brute Mob (Red)', melee('Power klaw', '3', 3, 9, -2, '2')),
-    brutes('gs-mob-b', 'Brute Mob (Yellow)', melee('Big choppa', '3', 3, 7, -1, '2')),
+    brutes('gs-mob-a', 'BMR', 'Brute Mob (Red)', melee('Power klaw', '3', 3, 9, -2, '2')),
+    brutes('gs-mob-b', 'BMY', 'Brute Mob (Yellow)', melee('Big choppa', '3', 3, 7, -1, '2')),
     {
-      id: 'gs-lootas', name: 'Looted Gunners', keywords: ['Infantry'],
+      id: 'gs-lootas', abbr: 'LG', name: 'Looted Gunners', keywords: ['Infantry'],
       move: 6, toughness: 5, save: 6, wounds: 1, leadership: 7, oc: 1,
       models: [{
         name: 'Gunner', count: 5, baseRadius: 0.63,
@@ -136,7 +136,7 @@ export const GREENSKINS: ArmyDef = {
       }],
     },
     {
-      id: 'gs-nobs', name: 'Iron-Clad Nobs', keywords: ['Infantry'],
+      id: 'gs-nobs', abbr: 'IN', name: 'Iron-Clad Nobs', keywords: ['Infantry'],
       move: 5, toughness: 6, save: 2, wounds: 3, leadership: 7, oc: 1,
       models: [{
         name: 'Iron-Clad Nob', count: 3, baseRadius: 0.8,
@@ -144,7 +144,7 @@ export const GREENSKINS: ArmyDef = {
       }],
     },
     {
-      id: 'gs-truck', name: 'Scrap Truck', keywords: ['Vehicle'],
+      id: 'gs-truck', abbr: 'ST', name: 'Scrap Truck', keywords: ['Vehicle'],
       move: 12, toughness: 8, save: 4, wounds: 10, leadership: 7, oc: 2,
       models: [{
         name: 'Scrap Truck', count: 1, baseRadius: 2.0,

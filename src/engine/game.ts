@@ -4,7 +4,7 @@ import {
 } from './geometry';
 import { Dice } from './rng';
 import type {
-  ArmyDef, DiceGroup, DieRoll, GameState, MapDef, Model, Phase, PlayerId, UnitState, Weapon,
+  ArmyDef, AttackEvent, DiceGroup, DieRoll, GameState, MapDef, Model, Phase, PlayerId, UnitState, Weapon,
 } from './types';
 
 export type Result = { ok: true; state: GameState } | { ok: false; error: string };
@@ -34,6 +34,26 @@ function addLog(s: GameState, text: string, player?: PlayerId, dice?: DiceGroup[
   s.log.push({ id: s.nextLogId++, player, text, dice });
   if (s.log.length > 300) s.log.shift();
   if (dice && dice.length) s.lastDice = { title: diceTitle ?? text, groups: dice };
+}
+
+function weaponStyle(w: Weapon): AttackEvent['style'] {
+  if (w.type === 'melee') return 'melee';
+  if (hasKw(w, 'torrent')) return 'flame';
+  if (hasKw(w, 'blast')) return 'blast';
+  if (w.strength >= 9) return 'beam';
+  return 'bolt';
+}
+
+function pushAttackEvent(s: GameState, w: Weapon, firers: Model[], target: UnitState, before: Set<string>, attacks: number) {
+  s.events.push({
+    id: s.nextEventId++,
+    kind: w.type,
+    style: weaponStyle(w),
+    attacks,
+    from: firers.map((m) => ({ id: m.id, x: m.x, y: m.y })),
+    targets: target.models.filter((m) => before.has(m.id)).map((m) => ({ id: m.id, x: m.x, y: m.y, r: m.r })),
+    slain: target.models.filter((m) => before.has(m.id) && !m.alive).map((m) => m.id),
+  });
 }
 
 function withDice<T>(s: GameState, f: (d: Dice) => T): T {
@@ -70,6 +90,7 @@ export function createGame(armies: [ArmyDef, ArmyDef], map: MapDef, seed = Date.
   const s: GameState = {
     map, armies, units, phase: 'deployment', activePlayer: 0, firstPlayer: 0, round: 0, maxRounds: 5,
     cp: [0, 0], vp: [0, 0], log: [], nextLogId: 1, rngState: seed | 0, deployingPlayer: 1, moveOrigins: {},
+    events: [], nextEventId: 1,
   };
   addLog(s, `Battle on ${map.name}: ${armies[0].faction} vs ${armies[1].faction}. Player 2 deploys first.`);
   return s;
@@ -516,12 +537,14 @@ export function shoot(state: GameState, unitId: string, assignments: Record<stri
   if (!plans.length) return fail('Assign at least one weapon to a target.');
   for (const p of plans) if (!p.info) return fail(`${p.g.weapon.name} cannot target ${p.target.def.name}.`);
   const allDice: DiceGroup[] = [];
+  s.events = [];
   for (const p of plans) {
     if (isDestroyed(p.target)) {
       addLog(s, `${p.g.weapon.name}: ${p.target.def.name} already destroyed — shots lost.`, u.owner);
       continue;
     }
     const firers = p.info!.firers.filter((f) => f.model.alive);
+    const before = new Set(alive(p.target).map((m) => m.id));
     const res = withDice(s, (d) =>
       resolveAttacks(p.g.weapon, firers, p.target, {
         cover: p.info!.cover,
@@ -529,6 +552,7 @@ export function shoot(state: GameState, unitId: string, assignments: Record<stri
         hitModifier: engaged && isVehicleOrMonster(u) && !hasKw(p.g.weapon, 'pistol') ? -1 : 0,
       }, d),
     );
+    pushAttackEvent(s, p.g.weapon, firers.map((f) => f.model), p.target, before, res.attacks);
     const groupsLabelled = res.dice.map((g) => ({ ...g, label: `${p.g.weapon.name} — ${g.label}` }));
     allDice.push(...groupsLabelled);
     addLog(s, `${u.def.name} fires ${firers.length}× ${p.g.weapon.name} at ${p.target.def.name}${p.info!.cover ? ' (in cover)' : ''}: ${res.summary}.`,
@@ -732,10 +756,13 @@ export function fight(state: GameState, unitId: string, targetId: string): Resul
       groups.set(best.name, g);
     }
     const allDice: DiceGroup[] = [];
+    s.events = [];
     for (const g of groups.values()) {
       if (isDestroyed(target)) break;
+      const before = new Set(alive(target).map((m) => m.id));
       const res = withDice(s, (d) => resolveAttacks(g.w, g.ms.map((model) => ({ model, halfRange: false })), target,
         { cover: false, remainedStationary: false, hitModifier: 0 }, d));
+      pushAttackEvent(s, g.w, g.ms, target, before, res.attacks);
       const labelled = res.dice.map((x) => ({ ...x, label: `${g.w.name} — ${x.label}` }));
       allDice.push(...labelled);
       addLog(s, `${u.def.name} attacks ${target.def.name} with ${g.ms.length}× ${g.w.name}: ${res.summary}.`, u.owner, labelled);

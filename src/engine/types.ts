@@ -41,6 +41,7 @@ export interface ModelDef {
 export interface UnitDef {
   id: string;
   name: string;
+  abbr?: string; // short code drawn on each base, e.g. WW
   keywords: UnitKeyword[];
   move: number;
   toughness: number;
@@ -170,4 +171,17 @@ export interface GameState {
   fight?: FightState;
   winner?: PlayerId | 'draw';
   lastDice?: { title: string; groups: DiceGroup[] };
+  // visual events from the most recent action (for animations); ids only ever increase
+  events: AttackEvent[];
+  nextEventId: number;
+}
+
+export interface AttackEvent {
+  id: number;
+  kind: 'ranged' | 'melee';
+  style: 'bolt' | 'beam' | 'flame' | 'blast' | 'melee';
+  attacks: number;
+  from: { id: string; x: number; y: number }[];
+  targets: { id: string; x: number; y: number; r: number }[];
+  slain: string[];
 }

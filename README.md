@@ -19,9 +19,14 @@ npm test           # engine tests (npx vitest run)
 - 2D6 charges with automatic charge moves, fight order (chargers first, then alternating), pile in / consolidate
 - Battle-shock tests, objective control (OC), 5 VP per held objective from round 2
 - Dice tray, battle log, right-click tape measure
+- Animations: models glide when moving/charging, tracers/lascannon beams/flamers/blasts when shooting, sparks in melee, casualties fade out, dice tumble
 
 ### Controls
 - **Click** a unit to select it. **Drag** a model to move it; **Shift-drag** moves the whole unit.
+  While moving, a white outline shows how far the unit can reach, and dragging past it stops the model at the limit
+  (measured along the real path around buildings, so near terrain it can stop short of the circle).
+- Each base shows a short unit code (e.g. WW = War Walker); hover a model to see the full unit name.
+  Gold rings mark characters and squad leaders. Codes are the `abbr` field in `src/data/armies.ts`.
 - **Right-click drag** measures distance.
 - When shooting, click an enemy unit to point every weapon that can reach it at that unit, or pick targets per weapon in the side panel.
 

@@ -42,6 +42,7 @@ export interface AttackResult {
   summary: string;
   modelsSlain: number;
   damageDealt: number;
+  attacks: number;
 }
 
 const passes = (roll: number, need: number) => roll !== 1 && (roll === 6 || roll >= need);
@@ -190,7 +191,7 @@ export function resolveAttacks(
   if (devastating) parts.push(`${devastating} devastating`);
   parts.push(`${damageDealt} damage`);
   parts.push(`${slain} slain`);
-  return { dice: groups, summary: parts.join(', '), modelsSlain: slain, damageDealt };
+  return { dice: groups, summary: parts.join(', '), modelsSlain: slain, damageDealt, attacks };
 }
 
 /** Expected damage of one attack sequence — used to pick melee weapons and, later, by the bot. */

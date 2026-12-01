@@ -135,3 +135,17 @@ export function shortestPath(
   for (let at = 1; at !== -1; at = prev[at]) path.unshift(nodes[at]);
   return { path, length: best[1] };
 }
+
+/** The point reached after travelling `len` inches along a polyline. */
+export function pointAlongPath(path: Pt[], len: number): Pt {
+  let left = len;
+  for (let i = 1; i < path.length; i++) {
+    const seg = dist(path[i - 1], path[i]);
+    if (seg >= left) {
+      const t = seg === 0 ? 0 : left / seg;
+      return { x: path[i - 1].x + (path[i].x - path[i - 1].x) * t, y: path[i - 1].y + (path[i].y - path[i - 1].y) * t };
+    }
+    left -= seg;
+  }
+  return path[path.length - 1];
+}

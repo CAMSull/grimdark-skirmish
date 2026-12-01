@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { DiceGroup, GameState, UnitState, Weapon } from '../engine/types';
 import { alive } from '../engine/game';
 
@@ -62,24 +63,54 @@ export function Datasheet({ unit, color }: { unit: UnitState; color: string }) {
   );
 }
 
-function Die({ value, success, rerolled }: { value: number; success: boolean; rerolled?: boolean }) {
-  return <span className={`die ${success ? 'ok' : 'bad'}`} title={rerolled ? 'rerolled' : undefined}>{value}{rerolled ? '↻' : ''}</span>;
+function Die({ value, success, rerolled, rolling }: { value: number; success: boolean; rerolled?: boolean; rolling: boolean }) {
+  const shown = rolling ? 1 + Math.floor(Math.random() * 6) : value;
+  return (
+    <span className={`die ${rolling ? 'rolling' : success ? 'ok' : 'bad'}`} title={rerolled ? 'rerolled' : undefined}>
+      {shown}{rerolled && !rolling ? '↻' : ''}
+    </span>
+  );
 }
 
+const GROUP_DELAY = 450; // ms between hit → wound → save groups settling
+const ROLL_MS = 500;
+
 export function DiceTray({ dice }: { dice?: { title: string; groups: DiceGroup[] } }) {
+  // each new set of dice tumbles, then settles one group at a time
+  const [startedAt, setStartedAt] = useState(0);
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!dice) return;
+    const t0 = performance.now();
+    setStartedAt(t0);
+    const total = ROLL_MS + GROUP_DELAY * dice.groups.length;
+    const id = window.setInterval(() => {
+      setTick((x) => x + 1);
+      if (performance.now() - t0 > total) window.clearInterval(id);
+    }, 70);
+    return () => window.clearInterval(id);
+  }, [dice]);
+
   if (!dice) return <div className="dice-tray muted">Dice rolls will appear here.</div>;
+  const elapsed = performance.now() - startedAt;
   return (
     <div className="dice-tray">
       <div className="tray-title">{dice.title}</div>
       <div className="muted small" style={{ marginBottom: 6 }}>Bright dice passed their roll; grey dice failed.</div>
-      {dice.groups.map((g, i) => (
-        <div key={i} className="dice-group">
-          <div className="dg-label">
-            {g.label} <span className="muted">→ {g.dice.filter((d) => d.success).length}/{g.dice.length}</span>
+      {dice.groups.map((g, i) => {
+        const settleAt = ROLL_MS + i * GROUP_DELAY;
+        const visible = elapsed > i * GROUP_DELAY;
+        const rolling = elapsed < settleAt;
+        if (!visible) return null;
+        return (
+          <div key={i} className="dice-group">
+            <div className="dg-label">
+              {g.label} {!rolling && <span className="muted">→ {g.dice.filter((d) => d.success).length}/{g.dice.length}</span>}
+            </div>
+            <div className="dice">{g.dice.map((d, j) => <Die key={j} {...d} rolling={rolling} />)}</div>
           </div>
-          <div className="dice">{g.dice.map((d, j) => <Die key={j} {...d} />)}</div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
