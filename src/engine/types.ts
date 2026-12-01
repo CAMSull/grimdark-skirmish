@@ -54,11 +54,25 @@ export interface UnitDef {
   models: ModelDef[];
 }
 
+/** Rules effects a detachment (or army rule) can switch on. All optional; the engine reads them in combat. */
+export interface DetachmentEffects {
+  rerollHitOnes?: 'ranged' | 'melee' | 'all';
+  hitBonusBelowStartingStrength?: boolean; // +1 to hit while the unit is below starting strength
+  rangedAssault?: boolean; // every ranged weapon counts as Assault (shoot after advancing)
+  torrentStrengthBonus?: number; // +S for Torrent weapons
+  woundBonusOnCharge?: boolean; // +1 to wound with melee attacks on the turn the unit charged
+  sustainedRanged?: number; // ranged weapons gain Sustained Hits X
+  contagion?: boolean; // enemies within contagion range get -1 Toughness
+  contagionBonus?: number; // extra inches of contagion range
+}
+
 export interface ArmyDef {
   name: string;
   faction: string;
   color: string;
   units: UnitDef[];
+  detachmentName?: string;
+  effects?: DetachmentEffects; // detachment + army rule effects combined
 }
 
 export interface Model {

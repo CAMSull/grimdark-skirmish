@@ -1,10 +1,10 @@
-import { expectedDamage, hasKw, resolveAttacks, type FiringModel } from './combat';
+import { expectedDamage, hasKw, resolveAttacks, type AttackContext, type FiringModel } from './combat';
 import {
   BASE_CONTACT, ENGAGEMENT_RANGE, circleOverlapsRect, dist, edgeDist, inflate, pointInRect, shortestPath, visibility, type Pt,
 } from './geometry';
 import { Dice } from './rng';
 import type {
-  ArmyDef, AttackEvent, DiceGroup, DieRoll, GameState, MapDef, Model, Phase, PlayerId, UnitState, Weapon,
+  ArmyDef, AttackEvent, DiceGroup, DieRoll, GameState, MapDef, Model, Phase, PlayerId, UnitDef, UnitState, Weapon,
 } from './types';
 
 export type Result = { ok: true; state: GameState } | { ok: false; error: string };
@@ -66,27 +66,29 @@ function withDice<T>(s: GameState, f: (d: Dice) => T): T {
 
 // ---------------------------------------------------------------- setup
 
+/** A fresh, undeployed unit from its definition. */
+export function unitFromDef(def: UnitDef, owner: PlayerId, uid: string): UnitState {
+  const models: Model[] = [];
+  def.models.forEach((md) => {
+    for (let i = 0; i < md.count; i++) {
+      const w = md.wounds ?? def.wounds;
+      models.push({
+        id: `${uid}-m${models.length}`, name: md.name, x: -100, y: -100, r: md.baseRadius,
+        wounds: w, maxWounds: w, weapons: md.weapons, alive: true,
+      });
+    }
+  });
+  return {
+    id: uid, owner, def, models, startingModels: models.length, deployed: false,
+    moved: false, advanced: false, fellBack: false, remainedStationary: true, shot: false,
+    chargeAttempted: false, charged: false, fought: false, battleShocked: false,
+  };
+}
+
 export function createGame(armies: [ArmyDef, ArmyDef], map: MapDef, seed = Date.now() % 2147483647): GameState {
   const units: UnitState[] = [];
   armies.forEach((army, owner) => {
-    army.units.forEach((def, ui) => {
-      const uid = `p${owner}-u${ui}`;
-      const models: Model[] = [];
-      def.models.forEach((md) => {
-        for (let i = 0; i < md.count; i++) {
-          const w = md.wounds ?? def.wounds;
-          models.push({
-            id: `${uid}-m${models.length}`, name: md.name, x: -100, y: -100, r: md.baseRadius,
-            wounds: w, maxWounds: w, weapons: md.weapons, alive: true,
-          });
-        }
-      });
-      units.push({
-        id: uid, owner: owner as PlayerId, def, models, startingModels: models.length, deployed: false,
-        moved: false, advanced: false, fellBack: false, remainedStationary: true, shot: false,
-        chargeAttempted: false, charged: false, fought: false, battleShocked: false,
-      });
-    });
+    army.units.forEach((def, ui) => units.push(unitFromDef(def, owner as PlayerId, `p${owner}-u${ui}`)));
   });
   const s: GameState = {
     map, armies, units, phase: 'deployment', activePlayer: 0, firstPlayer: 0, round: 0, maxRounds: 5,
@@ -172,6 +174,46 @@ export function belowHalfStrength(u: UnitState): boolean {
   const ms = alive(u);
   if (u.startingModels === 1) return ms.length === 1 && ms[0].wounds < ms[0].maxWounds / 2;
   return ms.length < u.startingModels / 2;
+}
+
+/** Below starting strength: lost a model, or a lone model has lost wounds. */
+export function belowStartingStrength(u: UnitState): boolean {
+  const ms = alive(u);
+  if (ms.length < u.startingModels) return true;
+  return u.startingModels === 1 && ms.length === 1 && ms[0].wounds < ms[0].maxWounds;
+}
+
+/** How far the Contagion army rule reaches this battle round (0 if that army doesn't have it). */
+export function contagionRange(s: GameState, p: PlayerId): number {
+  const fx = s.armies[p].effects;
+  if (!fx?.contagion) return 0;
+  const base = s.round <= 1 ? 3 : s.round === 2 ? 6 : 9;
+  return base + (fx.contagionBonus ?? 0);
+}
+
+/** Is this unit within contagion range of an enemy army that has the rule? */
+export function inContagion(s: GameState, u: UnitState): boolean {
+  const enemy = other(u.owner);
+  const range = contagionRange(s, enemy);
+  if (!range || isDestroyed(u)) return false;
+  return s.units.some((e) => e.owner === enemy && e.deployed && !isDestroyed(e) && unitDistance(u, e) <= range + EPS);
+}
+
+/** Attack modifiers from detachments and army rules. */
+function ruleContext(s: GameState, attacker: UnitState, target: UnitState, w: Weapon): Partial<AttackContext> {
+  const fx = s.armies[attacker.owner].effects ?? {};
+  const notes: string[] = [];
+  const ctx: Partial<AttackContext> = { notes };
+  if (fx.rerollHitOnes === 'all' || fx.rerollHitOnes === w.type) ctx.rerollHitOnes = true;
+  if (fx.hitBonusBelowStartingStrength && belowStartingStrength(attacker)) {
+    ctx.hitModifier = 1;
+    notes.push('martyrs +1');
+  }
+  if (fx.torrentStrengthBonus && hasKw(w, 'torrent')) ctx.strengthBonus = fx.torrentStrengthBonus;
+  if (fx.woundBonusOnCharge && w.type === 'melee' && attacker.charged) ctx.woundModifier = 1;
+  if (fx.sustainedRanged && w.type === 'ranged') ctx.extraSustained = fx.sustainedRanged;
+  if (inContagion(s, target)) ctx.toughnessMod = -1;
+  return ctx;
 }
 
 export function objectiveControl(s: GameState): { id: number; oc: [number, number]; owner: PlayerId | null }[] {
@@ -500,7 +542,7 @@ export function shootingGroups(s: GameState, u: UnitState): WeaponGroup[] {
     const hasNonPistol = rangedW.some((w) => !hasKw(w, 'pistol'));
     for (const w of rangedW) {
       const pistol = hasKw(w, 'pistol');
-      if (u.advanced && !hasKw(w, 'assault')) continue;
+      if (u.advanced && !hasKw(w, 'assault') && !s.armies[u.owner].effects?.rangedAssault) continue;
       if (!big) {
         if (engaged && !pistol) continue;
         if (!engaged && pistol && hasNonPistol) continue;
@@ -580,11 +622,13 @@ export function shoot(state: GameState, unitId: string, assignments: Record<stri
     }
     const firers = p.info!.firers.filter((f) => f.model.alive);
     const before = new Set(alive(p.target).map((m) => m.id));
+    const rules = ruleContext(s, u, p.target, p.g.weapon);
     const res = withDice(s, (d) =>
       resolveAttacks(p.g.weapon, firers, p.target, {
+        ...rules,
         cover: p.info!.cover,
         remainedStationary: u.remainedStationary,
-        hitModifier: engaged && isVehicleOrMonster(u) && !hasKw(p.g.weapon, 'pistol') ? -1 : 0,
+        hitModifier: (engaged && isVehicleOrMonster(u) && !hasKw(p.g.weapon, 'pistol') ? -1 : 0) + (rules.hitModifier ?? 0),
       }, d),
     );
     pushAttackEvent(s, p.g.weapon, firers.map((f) => f.model), p.target, before, res.attacks);
@@ -796,8 +840,9 @@ export function fight(state: GameState, unitId: string, targetId: string): Resul
     for (const g of groups.values()) {
       if (isDestroyed(target)) break;
       const before = new Set(alive(target).map((m) => m.id));
+      const rules = ruleContext(s, u, target, g.w);
       const res = withDice(s, (d) => resolveAttacks(g.w, g.ms.map((model) => ({ model, halfRange: false })), target,
-        { cover: false, remainedStationary: false, hitModifier: 0 }, d));
+        { ...rules, cover: false, remainedStationary: false, hitModifier: rules.hitModifier ?? 0 }, d));
       pushAttackEvent(s, g.w, g.ms, target, before, res.attacks);
       const labelled = res.dice.map((x) => ({ ...x, label: `${g.w.name} — ${x.label}` }));
       allDice.push(...labelled);

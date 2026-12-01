@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { botStep } from '../bot/bot';
 import {
   PHASES, alive, allDeployed, cancelMove, canFight, charge, chargeBlockedReason, chargeTargets, coherencyBroken,
-  confirmMove, coverFromTerrain, deployUnit, isHidden, endPhase, fight, fightTargets, fightableUnits, getUnit, isDestroyed, moveAllowance,
+  confirmMove, coverFromTerrain, deployUnit, inContagion, isHidden, endPhase, fight, fightTargets, fightableUnits, getUnit, isDestroyed, moveAllowance,
   moveModels, moveOptions, objectiveControl, shoot, shootBlockedReason, shootingGroups, skipFight, startBattle,
   startMove, validTargets, type Result,
 } from '../engine/game';
@@ -201,6 +201,11 @@ export function GameScreen({ initial, onExit, botPlayer }: { initial: GameState;
             <b>{s.phase === 'fight' && s.fight && s.fight.step !== 'done' ? `Fight — ${playerName(s.fight.chooser)} ${solo && s.fight.chooser !== botPlayer ? 'pick' : 'picks'}` : s.phase.toUpperCase()}</b>
             <p>{PHASE_HELP[s.phase] ?? ''}</p>
             <p className="muted small">Right-click and drag anywhere to measure.</p>
+            <p className="muted small">
+              {[0, 1].map((p) => s.armies[p].detachmentName && (
+                <span key={p} style={{ display: 'block' }}><b style={{ color: colors[p] }}>{playerName(p as PlayerId)}:</b> {s.armies[p].faction} — {s.armies[p].detachmentName}</span>
+              ))}
+            </p>
           </section>
 
           <section className="card">
@@ -356,9 +361,11 @@ export function GameScreen({ initial, onExit, botPlayer }: { initial: GameState;
 
 function terrainNote(s: GameState, u: UnitState): string | undefined {
   if (s.phase === 'deployment' || isDestroyed(u)) return undefined;
-  if (isHidden(s, u)) return 'Hidden in ruins: in cover (-1 to hit) and can\'t be shot from beyond 15".';
-  if (coverFromTerrain(s, u)) return 'In ruins: in cover (-1 to hit). Not hidden — it shot recently.';
-  return undefined;
+  const notes: string[] = [];
+  if (isHidden(s, u)) notes.push('Hidden in ruins: in cover (-1 to hit) and can\'t be shot from beyond 15".');
+  else if (coverFromTerrain(s, u)) notes.push('In ruins: in cover (-1 to hit). Not hidden — it shot recently.');
+  if (inContagion(s, u)) notes.push('In contagion range: -1 Toughness.');
+  return notes.length ? notes.join(' ') : undefined;
 }
 
 function statusChips(s: GameState, u: UnitState): string {

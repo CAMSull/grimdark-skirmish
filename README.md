@@ -33,15 +33,30 @@ npm test           # engine tests (npx vitest run)
 ## Project layout
 ```
 src/engine/    rules engine — pure TypeScript, no UI (types, geometry/LOS/pathing, combat, game flow)
-src/data/      armies and maps (plain data, edit freely)
+src/data/      factions/datasheets, army lists, maps (plain data, edit freely)
 src/bot/       single-player AI
 src/ui/        React UI + canvas board
 ```
 The engine never touches the UI: every action is `(state, …) => { ok, state } | { ok: false, error }`,
 and dice use a seeded RNG stored in the state. The bot (Phase 4) and online play will build on this.
 
+## Armies and the army builder
+Four factions (generic names, approximate stats — all plain data in `src/data/factions.ts`):
+
+| Faction | Army rule | Detachments |
+|---|---|---|
+| Super Marines | — | Strike Force (re-roll hit 1s) · Vanguard Spearhead (shoot after advancing) |
+| Greenskins | — | War Horde (+1 to wound in melee on the charge) · Dakka Crew (ranged Sustained Hits 1) |
+| Battle Sisters | Shield of Faith (6+ invulnerable save) | Hallowed Martyrs (+1 to hit when below starting strength) · Bringers of Flame (ranged re-roll hit 1s, Torrent +1 S) |
+| Plague Legion | Contagion (enemies within 3"/6"/9" in rounds 1/2/3+ get -1 Toughness) | Virulent Host (+3" contagion) · Inexorable Advance (shoot after advancing) |
+
+**Army Builder** (home screen): pick a faction, detachment and points limit (500–2000), add units in the sizes
+each datasheet allows, and save. Lists must have a Character, stay within points, and have at most 3 of a datasheet
+(6 for Battleline) to be used in a battle. Saved armies live in this browser's storage. Each faction also has a
+ready-made ~1000 pt army. Before each game both sides (or you and the bot) pick an army.
+
 ## Single player bot
-Pick **Single Player** on the home screen and choose which army you command; the bot plays the other.
+Pick **Single Player** on the home screen, then choose your army and the bot's army.
 The bot (`src/bot/bot.ts`) is rules-based: it only uses the same engine actions a human can, one at a time,
 scoring its options each step:
 - **Deployment:** spreads units across the zone; melee and fast units forward, gunners into ruins.

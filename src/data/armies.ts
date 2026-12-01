@@ -3,7 +3,7 @@ import type { ArmyDef, Weapon, WeaponKeyword } from '../engine/types';
 // Hard-coded armies for Phase 1. Stats are in the style of the tabletop game but
 // with generic names. Edit freely — everything here is plain data.
 
-const kw = {
+export const kw = {
   assault: { kind: 'assault' } as WeaponKeyword,
   heavy: { kind: 'heavy' } as WeaponKeyword,
   pistol: { kind: 'pistol' } as WeaponKeyword,
@@ -17,12 +17,12 @@ const kw = {
   melta: (value: number): WeaponKeyword => ({ kind: 'melta', value }),
 };
 
-const ranged = (
+export const ranged = (
   name: string, range: number, attacks: string, skill: number, strength: number, ap: number, damage: string,
   keywords: WeaponKeyword[] = [],
 ): Weapon => ({ name, type: 'ranged', range, attacks, skill, strength, ap, damage, keywords });
 
-const melee = (
+export const melee = (
   name: string, attacks: string, skill: number, strength: number, ap: number, damage: string,
   keywords: WeaponKeyword[] = [],
 ): Weapon => ({ name, type: 'melee', range: 0, attacks, skill, strength, ap, damage, keywords });

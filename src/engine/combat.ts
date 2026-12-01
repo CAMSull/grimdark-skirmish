@@ -34,6 +34,13 @@ export interface AttackContext {
   cover: boolean; // benefit of cover: -1 to hit (ranged)
   remainedStationary: boolean;
   hitModifier: number; // extra situational modifier (e.g. -1 for big guns in engagement)
+  // detachment / army rule effects (all optional)
+  rerollHitOnes?: boolean;
+  strengthBonus?: number;
+  toughnessMod?: number; // e.g. -1 from Contagion
+  woundModifier?: number; // e.g. +1 on the charge
+  extraSustained?: number;
+  notes?: string[]; // labels for the hit roll (e.g. "Martyrs +1")
 }
 
 export interface AttackResult {
@@ -91,6 +98,8 @@ export function resolveAttacks(
 ): AttackResult {
   const groups: DiceGroup[] = [];
   const t = target.def;
+  const strength = weapon.strength + (ctx.strengthBonus ?? 0);
+  const toughness = Math.max(1, t.toughness + (ctx.toughnessMod ?? 0));
   const targetAliveAtStart = target.models.filter((m) => m.alive).length;
 
   // 1. Number of attacks
@@ -109,6 +118,8 @@ export function resolveAttacks(
   if (ctx.hitModifier) modNotes.push(`${ctx.hitModifier > 0 ? '+' : '−'}${Math.abs(ctx.hitModifier)}`);
   if (hasKw(weapon, 'heavy') && ctx.remainedStationary) { hitMod += 1; modNotes.push('Heavy +1'); }
   if (ctx.cover && weapon.type === 'ranged') { hitMod -= 1; modNotes.push('cover −1'); }
+  for (const n of ctx.notes ?? []) modNotes.push(n);
+  if (ctx.rerollHitOnes) modNotes.push('re-roll 1s');
   hitMod = Math.max(-1, Math.min(1, hitMod));
   const hitNeed = weapon.skill - hitMod;
   if (hasKw(weapon, 'torrent')) {
@@ -116,19 +127,22 @@ export function resolveAttacks(
   } else {
     const rolls: DieRoll[] = [];
     for (let i = 0; i < attacks; i++) {
-      const r = dice.d6();
+      let r = dice.d6();
+      let rerolled = false;
+      if (r === 1 && ctx.rerollHitOnes) { r = dice.d6(); rerolled = true; }
       const ok = passes(r, hitNeed);
-      rolls.push({ value: r, success: ok });
+      rolls.push({ value: r, success: ok, rerolled });
       if (!ok) continue;
       if (r === 6 && hasKw(weapon, 'lethalHits')) autoWounds++;
       else hits++;
-      if (r === 6) hits += kwValue(weapon, 'sustainedHits');
+      if (r === 6) hits += kwValue(weapon, 'sustainedHits') + (ctx.extraSustained ?? 0);
     }
     groups.push({ label: `Hit (${weapon.skill}+${modNotes.length ? `; ${modNotes.join(', ')}` : ''})`, dice: rolls });
   }
 
   // 3. Wound rolls
-  const wNeed = woundTarget(weapon.strength, t.toughness);
+  const wMod = Math.max(-1, Math.min(1, ctx.woundModifier ?? 0));
+  const wNeed = woundTarget(strength, toughness) - wMod;
   const wRolls: DieRoll[] = [];
   let wounds = autoWounds;
   let devastating = 0;
@@ -145,7 +159,12 @@ export function resolveAttacks(
     if (r === 6 && hasKw(weapon, 'devastatingWounds')) devastating++;
     else wounds++;
   }
-  if (hits > 0) groups.push({ label: `Wound (${wNeed}+)${autoWounds ? ` +${autoWounds} lethal` : ''}`, dice: wRolls });
+  const wNotes = [
+    strength !== weapon.strength ? `S${strength}` : '',
+    toughness !== t.toughness ? `T${toughness}, contagion` : '',
+    wMod ? `${wMod > 0 ? '+' : '−'}1` : '',
+  ].filter(Boolean);
+  if (hits > 0) groups.push({ label: `Wound (${wNeed}+${wNotes.length ? `; ${wNotes.join(', ')}` : ''})${autoWounds ? ` +${autoWounds} lethal` : ''}`, dice: wRolls });
 
   // 4. Saves + damage, one at a time
   const sNeed = saveTarget(t.save, weapon.ap, t.invuln);
