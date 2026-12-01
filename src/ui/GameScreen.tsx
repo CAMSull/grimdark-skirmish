@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   PHASES, alive, allDeployed, cancelMove, canFight, charge, chargeBlockedReason, chargeTargets, coherencyBroken,
-  confirmMove, deployUnit, endPhase, fight, fightTargets, fightableUnits, getUnit, isDestroyed, moveAllowance,
+  confirmMove, coverFromTerrain, deployUnit, isHidden, endPhase, fight, fightTargets, fightableUnits, getUnit, isDestroyed, moveAllowance,
   moveModels, moveOptions, objectiveControl, shoot, shootBlockedReason, shootingGroups, skipFight, startBattle,
   startMove, validTargets, type Result,
 } from '../engine/game';
@@ -10,11 +10,13 @@ import type { GameState, PlayerId, UnitState } from '../engine/types';
 import { Board } from './Board';
 import { DiceTray, Datasheet, Log } from './Panels';
 
+const DICE_BAR_HEIGHT = 150;
+
 const PHASE_HELP: Record<string, string> = {
   deployment: 'Pick a unit from your list, then click inside your shaded zone to place it. Drag models to adjust (Shift-drag moves the whole unit).',
   command: 'Both players gain 1 CP. Units below half strength took Battle-shock tests. From round 2 you score 5 VP per objective you control (max 15).',
-  movement: 'Select a unit and choose Move, Advance or Fall Back. Drag models — distance is measured from where each started. Shift-drag moves the whole unit. Confirm when done.',
-  shooting: 'Select a unit, then click an enemy (or use the dropdowns) to assign weapons. Press Fire.',
+  movement: 'Select a unit and choose Move, Advance or Fall Back. Drag models — distance is measured from where each started. Shift-drag moves the whole unit. Infantry can move through ruins; vehicles must go around. Confirm when done.',
+  shooting: 'Select a unit, then click an enemy (or use the dropdowns) to assign weapons. Press Fire. Infantry in ruins are in cover (-1 to hit) and Hidden (can\'t be shot from beyond 15") unless they shot this or last turn.',
   charge: 'Select a unit, click an enemy within 12", then Charge. 2D6 is rolled and models move in automatically if it succeeds.',
   fight: 'Units that charged fight first, then players alternate. Select a highlighted unit, click an enemy, then Fight. Models pile in and consolidate 3" automatically.',
 };
@@ -144,8 +146,10 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
       </header>
 
       <div className="main">
+        <div className="board-col">
         <Board
           state={s}
+          reservedHeight={DICE_BAR_HEIGHT}
           selectedId={selectedId}
           highlights={highlights}
           canDrag={canDrag}
@@ -153,6 +157,8 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
           onClickBoard={onClickBoard}
           onDragCommit={(uid, pos) => apply(moveModels(s, uid, pos))}
         />
+        <div className="dice-bar" style={{ height: DICE_BAR_HEIGHT }}><DiceTray dice={s.lastDice} horizontal /></div>
+        </div>
 
         <aside className="side">
           <section className="card help">
@@ -180,18 +186,17 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
 
           {selected && (
             <section className="card">
-              <Datasheet unit={selected} color={colors[selected.owner]} />
+              <Datasheet unit={selected} color={colors[selected.owner]} terrain={terrainNote(s, selected)} />
               {renderActions()}
             </section>
           )}
           {inspected && inspected.id !== selectedId && (
             <section className="card">
               <div className="card-title muted">Inspecting</div>
-              <Datasheet unit={inspected} color={colors[inspected.owner]} />
+              <Datasheet unit={inspected} color={colors[inspected.owner]} terrain={terrainNote(s, inspected)} />
             </section>
           )}
 
-          <section className="card"><DiceTray dice={s.lastDice} /></section>
           <section className="card"><div className="card-title">Battle log</div><Log state={s} /></section>
         </aside>
       </div>
@@ -312,11 +317,20 @@ export function GameScreen({ initial, onExit }: { initial: GameState; onExit: ()
   }
 }
 
+function terrainNote(s: GameState, u: UnitState): string | undefined {
+  if (s.phase === 'deployment' || isDestroyed(u)) return undefined;
+  if (isHidden(s, u)) return 'Hidden in ruins: in cover (-1 to hit) and can\'t be shot from beyond 15".';
+  if (coverFromTerrain(s, u)) return 'In ruins: in cover (-1 to hit). Not hidden — it shot recently.';
+  return undefined;
+}
+
 function statusChips(s: GameState, u: UnitState): string {
   if (isDestroyed(u)) return '☠';
   const c: string[] = [];
   if (s.phase === 'deployment') return u.deployed ? '✓' : '';
   if (u.battleShocked) c.push('⚠');
+  if (isHidden(s, u)) c.push('HID');
+  else if (coverFromTerrain(s, u)) c.push('CVR');
   if (u.moved) c.push(u.advanced ? 'ADV' : u.fellBack ? 'FB' : 'MV');
   if (u.shot) c.push('SH');
   if (u.charged) c.push('CH');

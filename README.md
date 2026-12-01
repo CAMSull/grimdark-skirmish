@@ -18,8 +18,8 @@ npm test           # engine tests (npx vitest run)
 - Weapon keywords: Assault, Heavy, Pistol, Rapid Fire X, Sustained Hits X, Lethal Hits, Devastating Wounds, Torrent, Twin-linked, Blast, Melta X
 - 2D6 charges with automatic charge moves, fight order (chargers first, then alternating), pile in / consolidate
 - Battle-shock tests, objective control (OC), 5 VP per held objective from round 2
-- Dice tray, battle log, right-click tape measure
-- Animations: models glide when moving/charging, tracers/lascannon beams/flamers/blasts when shooting, sparks in melee, casualties fade out, dice tumble
+- Dice bar under the board (always visible), battle log, right-click tape measure
+- Animations: models glide when moving/charging, tracers/lascannon beams/flamers/blasts when shooting, melee lunges, slashes, sparks and recoil, casualties fade out, dice tumble
 
 ### Controls
 - **Click** a unit to select it. **Drag** a model to move it; **Shift-drag** moves the whole unit.
@@ -39,10 +39,25 @@ src/ui/        React UI + canvas board
 The engine never touches the UI: every action is `(state, …) => { ok, state } | { ok: false, error }`,
 and dice use a seeded RNG stored in the state. The bot (Phase 4) and online play will build on this.
 
+## Terrain (11th edition style ruins)
+Each ruin is a **terrain area** (the dashed footprint); the walls drawn inside are just decoration.
+
+Confirmed 11th edition rules (from published rules summaries):
+- **Benefit of cover is -1 to hit** for ranged attacks (no longer +1 to the save). Infantry/Beasts/Swarms get it when
+  every model is at least partly within a terrain area; any unit gets it when sight to it is partly blocked by terrain.
+- **Hidden:** Infantry/Beasts/Swarms in terrain that did not shoot this player turn or the previous one cannot be
+  shot from more than 15" away (dotted cyan ring on the board).
+- Hit modifiers are capped at ±1, so e.g. Heavy's +1 cancels cover's -1.
+
+**Assumptions — not yet verified against the 11th edition rulebook**, please correct if your book differs:
+- Infantry (and Fly units) move freely into and through ruins; Vehicles and Monsters can't enter them.
+- Sight is blocked when drawn *through* a ruin's terrain area, but not into or out of an area the observer or
+  target is (partly) within.
+- Not modelled yet: objectives as terrain features, climbing / upper floors, plunging fire.
+
 ## Simplifications in Phase 1 (to revisit)
-- Buildings block movement and sight completely (infantry can't enter ruins yet).
 - Moving through enemy engagement range mid-path isn't checked; only the end position is.
-- Cover: a unit gets +1 to its armour save if most of its models aren't fully visible to the shooters.
+- "Partly blocked sight" cover: granted when most of the target's models aren't fully visible to the shooters.
 - Wounds go to an already-wounded model first, otherwise the defending unit's last model (the defender doesn't choose yet).
 - Melee: each model uses its best weapon against the target automatically.
 - No characters leading units, stratagems, or detachment rules yet.

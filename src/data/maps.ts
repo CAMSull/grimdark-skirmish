@@ -1,15 +1,15 @@
 import type { Building, MapDef } from '../engine/types';
 
-// Point-symmetric layout around the board centre so both sides get the same terrain.
+// Ruins (terrain areas). Point-symmetric around the board centre so both sides get the same terrain.
 const W = 60;
 const H = 44;
 const half: Building[] = [
-  { name: 'Ruined Hab', x: 8, y: 14, w: 6, h: 4 },
-  { name: 'Shattered Chapel', x: 24, y: 14, w: 5, h: 3 },
-  { name: 'Manufactorum', x: 36, y: 12, w: 4, h: 6 },
-  { name: 'Bunker', x: 49, y: 15, w: 4, h: 3 },
-  { name: 'Watchtower', x: 4, y: 4, w: 4, h: 3 },
-  { name: 'Generator', x: 44, y: 5, w: 5, h: 3 },
+  { name: 'Ruined Hab', x: 8, y: 14, w: 7, h: 5 },
+  { name: 'Shattered Chapel', x: 23, y: 13, w: 6, h: 4 },
+  { name: 'Manufactorum', x: 36, y: 11, w: 5, h: 7 },
+  { name: 'Ruined Bunker', x: 49, y: 15, w: 5, h: 4 },
+  { name: 'Watchtower', x: 3, y: 3, w: 5, h: 4 },
+  { name: 'Generator Ruin', x: 44, y: 4, w: 6, h: 4 },
 ];
 const mirrored = half.map((b) => ({ ...b, x: W - b.x - b.w, y: H - b.y - b.h }));
 

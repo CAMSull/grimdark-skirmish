@@ -28,7 +28,7 @@ export interface Weapon {
   keywords: WeaponKeyword[];
 }
 
-export type UnitKeyword = 'Infantry' | 'Character' | 'Vehicle' | 'Monster' | 'Walker' | 'Fly';
+export type UnitKeyword = 'Infantry' | 'Beast' | 'Swarm' | 'Character' | 'Vehicle' | 'Monster' | 'Walker' | 'Fly';
 
 export interface ModelDef {
   name: string;
@@ -94,6 +94,7 @@ export interface UnitState {
   chargeTargets?: string[];
   // persistent-ish
   battleShocked: boolean;
+  lastShotTurn?: number; // GameState.turnNumber when this unit last shot (for Hidden)
 }
 
 export type Phase = 'deployment' | 'command' | 'movement' | 'shooting' | 'charge' | 'fight' | 'gameOver';
@@ -105,6 +106,7 @@ export interface Rect {
   h: number;
 }
 
+/** A ruin's terrain area (footprint). Ruins are dense terrain. */
 export interface Building extends Rect {
   name: string;
 }
@@ -157,6 +159,7 @@ export interface GameState {
   firstPlayer: PlayerId;
   round: number;
   maxRounds: number;
+  turnNumber: number; // counts player turns from 1
   cp: [number, number];
   vp: [number, number];
   log: LogEntry[];

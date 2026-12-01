@@ -17,10 +17,9 @@ export function woundTarget(strength: number, toughness: number): number {
   return 5;
 }
 
-/** The number needed on a D6 to save, or 7 if no save is possible. */
-export function saveTarget(save: number, ap: number, invuln: number | undefined, cover: boolean): number {
+/** The number needed on a D6 to save, or 7 if no save is possible. (Cover no longer affects saves in 11th.) */
+export function saveTarget(save: number, ap: number, invuln: number | undefined): number {
   let armour = save - ap; // ap is negative or 0
-  if (cover && !(save <= 3 && ap === 0)) armour -= 1;
   armour = Math.max(armour, 2);
   const best = invuln ? Math.min(armour, invuln) : armour;
   return best > 6 ? 7 : best;
@@ -32,7 +31,7 @@ export interface FiringModel {
 }
 
 export interface AttackContext {
-  cover: boolean;
+  cover: boolean; // benefit of cover: -1 to hit (ranged)
   remainedStationary: boolean;
   hitModifier: number; // extra situational modifier (e.g. -1 for big guns in engagement)
 }
@@ -106,7 +105,10 @@ export function resolveAttacks(
   let hits = 0;
   let autoWounds = 0; // lethal hits
   let hitMod = ctx.hitModifier;
-  if (hasKw(weapon, 'heavy') && ctx.remainedStationary) hitMod += 1;
+  const modNotes: string[] = [];
+  if (ctx.hitModifier) modNotes.push(`${ctx.hitModifier > 0 ? '+' : '−'}${Math.abs(ctx.hitModifier)}`);
+  if (hasKw(weapon, 'heavy') && ctx.remainedStationary) { hitMod += 1; modNotes.push('Heavy +1'); }
+  if (ctx.cover && weapon.type === 'ranged') { hitMod -= 1; modNotes.push('cover −1'); }
   hitMod = Math.max(-1, Math.min(1, hitMod));
   const hitNeed = weapon.skill - hitMod;
   if (hasKw(weapon, 'torrent')) {
@@ -122,7 +124,7 @@ export function resolveAttacks(
       else hits++;
       if (r === 6) hits += kwValue(weapon, 'sustainedHits');
     }
-    groups.push({ label: `Hit (${weapon.skill}+${hitMod ? `, ${hitMod > 0 ? '+' : ''}${hitMod}` : ''})`, dice: rolls });
+    groups.push({ label: `Hit (${weapon.skill}+${modNotes.length ? `; ${modNotes.join(', ')}` : ''})`, dice: rolls });
   }
 
   // 3. Wound rolls
@@ -146,7 +148,7 @@ export function resolveAttacks(
   if (hits > 0) groups.push({ label: `Wound (${wNeed}+)${autoWounds ? ` +${autoWounds} lethal` : ''}`, dice: wRolls });
 
   // 4. Saves + damage, one at a time
-  const sNeed = saveTarget(t.save, weapon.ap, t.invuln, ctx.cover);
+  const sNeed = saveTarget(t.save, weapon.ap, t.invuln);
   const sRolls: DieRoll[] = [];
   const fnpRolls: DieRoll[] = [];
   let slain = 0;
@@ -166,7 +168,7 @@ export function resolveAttacks(
   }
   if (wounds > 0)
     groups.push({
-      label: sNeed > 6 ? 'Save (none possible)' : `Save (${sNeed}+${ctx.cover ? ', cover' : ''})`,
+      label: sNeed > 6 ? 'Save (none possible)' : `Save (${sNeed}+)`,
       dice: sRolls,
     });
 
@@ -198,9 +200,9 @@ export function resolveAttacks(
 export function expectedDamage(weapon: Weapon, models: number, target: UnitState, cover = false): number {
   const p = (need: number) => (need > 6 ? 0 : Math.max(1, 7 - Math.max(2, need)) / 6);
   const a = averageExpr(weapon.attacks) * models;
-  const hit = hasKw(weapon, 'torrent') ? 1 : p(weapon.skill);
+  const hit = hasKw(weapon, 'torrent') ? 1 : p(weapon.skill + (cover && weapon.type === 'ranged' ? 1 : 0));
   const wound = p(woundTarget(weapon.strength, target.def.toughness));
-  const unsaved = 1 - p(saveTarget(target.def.save, weapon.ap, target.def.invuln, cover));
+  const unsaved = 1 - p(saveTarget(target.def.save, weapon.ap, target.def.invuln));
   const perHit = Math.min(averageExpr(weapon.damage), target.models.find((m) => m.alive)?.maxWounds ?? 1);
   return a * hit * wound * unsaved * perHit;
 }

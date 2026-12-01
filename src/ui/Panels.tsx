@@ -18,7 +18,7 @@ function kwText(w: Weapon): string {
     .join(', ');
 }
 
-export function Datasheet({ unit, color }: { unit: UnitState; color: string }) {
+export function Datasheet({ unit, color, terrain }: { unit: UnitState; color: string; terrain?: string }) {
   const d = unit.def;
   const ms = alive(unit);
   const weapons = new Map<string, { w: Weapon; n: number }>();
@@ -36,6 +36,7 @@ export function Datasheet({ unit, color }: { unit: UnitState; color: string }) {
         <span className="muted">{ms.length}/{unit.startingModels} models · {woundsLeft}/{woundsMax} W</span>
       </div>
       <div className="ds-kw muted">{d.keywords.join(' · ')}{unit.battleShocked ? ' · ⚠ Battle-shocked' : ''}</div>
+      {terrain && <div className="ds-terrain">{terrain}</div>}
       <table className="stats">
         <thead><tr><th>M</th><th>T</th><th>Sv</th><th>W</th><th>Ld</th><th>OC</th>{d.invuln && <th>Inv</th>}{d.feelNoPain && <th>FNP</th>}</tr></thead>
         <tbody><tr>
@@ -75,7 +76,7 @@ function Die({ value, success, rerolled, rolling }: { value: number; success: bo
 const GROUP_DELAY = 450; // ms between hit → wound → save groups settling
 const ROLL_MS = 500;
 
-export function DiceTray({ dice }: { dice?: { title: string; groups: DiceGroup[] } }) {
+export function DiceTray({ dice, horizontal }: { dice?: { title: string; groups: DiceGroup[] }; horizontal?: boolean }) {
   // each new set of dice tumbles, then settles one group at a time
   const [startedAt, setStartedAt] = useState(0);
   const [, setTick] = useState(0);
@@ -91,12 +92,14 @@ export function DiceTray({ dice }: { dice?: { title: string; groups: DiceGroup[]
     return () => window.clearInterval(id);
   }, [dice]);
 
-  if (!dice) return <div className="dice-tray muted">Dice rolls will appear here.</div>;
+  if (!dice) return <div className={`dice-tray muted ${horizontal ? 'horizontal' : ''}`}>Dice rolls will appear here.</div>;
   const elapsed = performance.now() - startedAt;
   return (
-    <div className="dice-tray">
-      <div className="tray-title">{dice.title}</div>
-      <div className="muted small" style={{ marginBottom: 6 }}>Bright dice passed their roll; grey dice failed.</div>
+    <div className={`dice-tray ${horizontal ? 'horizontal' : ''}`}>
+      <div className="tray-head">
+        <div className="tray-title">{dice.title}</div>
+        <div className="muted small">Bright = passed, grey = failed</div>
+      </div>
       {dice.groups.map((g, i) => {
         const settleAt = ROLL_MS + i * GROUP_DELAY;
         const visible = elapsed > i * GROUP_DELAY;

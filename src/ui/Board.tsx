@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { dist, pointAlongPath, type Pt } from '../engine/geometry';
-import { alive, checkModelPosition, getUnit, moveAllowance, movePath, objectiveControl } from '../engine/game';
+import { HIDDEN_RANGE, alive, checkModelPosition, coverFromTerrain, getUnit, isHidden, moveAllowance, movePath, objectiveControl } from '../engine/game';
 import type { AttackEvent, GameState, Model, UnitState } from '../engine/types';
 
 export interface BoardProps {
@@ -11,6 +11,7 @@ export interface BoardProps {
   onClickUnit: (unitId: string) => void;
   onClickBoard: (p: Pt) => void;
   onDragCommit: (unitId: string, positions: { id: string; x: number; y: number }[]) => void;
+  reservedHeight?: number; // vertical space to leave for things below the board
 }
 
 interface DragInfo {
@@ -29,7 +30,7 @@ interface Drag {
   moved: boolean;
 }
 
-type EffectKind = 'tracer' | 'muzzle' | 'impact' | 'beam' | 'flame' | 'blastRing' | 'spark' | 'deathRing';
+type EffectKind = 'tracer' | 'muzzle' | 'impact' | 'beam' | 'flame' | 'blastRing' | 'spark' | 'deathRing' | 'slash';
 
 interface Effect {
   kind: EffectKind;
@@ -38,6 +39,16 @@ interface Effect {
   start: number;
   dur: number;
   size?: number;
+  angle?: number;
+}
+
+/** A short back-and-forth nudge of one model (melee lunge / recoil). */
+interface Nudge {
+  id: string;
+  dx: number;
+  dy: number;
+  start: number;
+  dur: number;
 }
 
 interface Tween {
@@ -53,6 +64,7 @@ interface Anim {
   effects: Effect[];
   dying: Map<string, number>; // model id -> time its death animation starts
   holds: Map<string, { pos: Pt; until: number }>; // keep a model at pos (e.g. after pile-in) until attacks finish
+  nudges: Nudge[];
   lastEventId: number;
   raf: number;
 }
@@ -81,7 +93,7 @@ export function Board(props: BoardProps) {
   const hoverRef = useRef<Pt | null>(null);
   const measureRef = useRef<{ a: Pt; b: Pt } | null>(null);
   const anim = useRef<Anim>({
-    display: new Map(), tweens: new Map(), effects: [], dying: new Map(), holds: new Map(), lastEventId: state.nextEventId - 1, raf: 0,
+    display: new Map(), tweens: new Map(), effects: [], dying: new Map(), holds: new Map(), nudges: [], lastEventId: state.nextEventId - 1, raf: 0,
   });
 
   if (import.meta.env.DEV) Object.assign(window, { __anim: anim.current }); // test hook (dev only)
@@ -95,7 +107,7 @@ export function Board(props: BoardProps) {
     if (!el) return;
     const ro = new ResizeObserver(() => {
       const w = el.clientWidth - 16;
-      const maxH = window.innerHeight - 90;
+      const maxH = window.innerHeight - 90 - (propsRef.current.reservedHeight ?? 0);
       setWidth(Math.max(320, Math.min(w, (maxH * state.map.width) / state.map.height)));
     });
     ro.observe(el);
@@ -190,10 +202,20 @@ export function Board(props: BoardProps) {
           if (now >= tw.start + tw.dur) A.tweens.delete(m.id);
           else busy = true;
         }
-        pos.set(m.id, p);
         A.display.set(m.id, p);
+        // melee lunges / recoils are drawn on top of the real position
+        let nx = 0, ny = 0;
+        for (const n of A.nudges) {
+          if (n.id !== m.id || now < n.start || now > n.start + n.dur) continue;
+          const k = Math.sin(Math.PI * ((now - n.start) / n.dur));
+          nx += n.dx * k;
+          ny += n.dy * k;
+        }
+        pos.set(m.id, nx || ny ? { x: p.x + nx, y: p.y + ny } : p);
       }
     }
+    A.nudges = A.nudges.filter((n) => now < n.start + n.dur);
+    if (A.nudges.length) busy = true;
 
     // ---- movement range ring for the selected unit
     const sel = selectedId ? getUnit(state, selectedId) : null;
@@ -215,9 +237,11 @@ export function Board(props: BoardProps) {
       const hl = highlights.get(u.id);
       const isSel = u.id === selectedId;
       const code = unitCode(u);
+      const hidden = state.phase !== 'deployment' && isHidden(state, u);
       for (const m of u.models) {
         if (m.alive) {
-          drawModel(g, pos.get(m.id)!, m, u, colors[u.owner], isSel, hl, code, px, 1, 1);
+          drawModel(g, pos.get(m.id)!, m, u, colors[u.owner], isSel, hl, code, px, hidden ? 0.8 : 1, 1);
+          if (hidden) drawHiddenMark(g, pos.get(m.id)!, m.r, px);
           continue;
         }
         // dying models linger until their death animation has played
@@ -290,7 +314,8 @@ export function Board(props: BoardProps) {
       if (hit) {
         const ms = alive(hit.unit);
         const p = pos.get(hit.model.id)!;
-        drawTag(g, p.x, p.y - hit.model.r - 0.7, `${hit.unit.def.name} (${ms.length}/${hit.unit.startingModels})`, '#ffffff', px);
+        const tags = [isHidden(state, hit.unit) ? `hidden beyond ${HIDDEN_RANGE}"` : '', coverFromTerrain(state, hit.unit) ? 'in cover' : ''].filter(Boolean);
+        drawTag(g, p.x, p.y - hit.model.r - 0.7, `${hit.unit.def.name} (${ms.length}/${hit.unit.startingModels})${tags.length ? ' · ' + tags.join(', ') : ''}`, '#ffffff', px);
       } else if (state.phase === 'deployment' && sel && !sel.deployed) {
         g.beginPath();
         g.arc(hover.x, hover.y, 1.5, 0, Math.PI * 2);
@@ -499,13 +524,21 @@ function scheduleEvent(A: Anim, ev: AttackEvent, t0: number): number {
   const nearestTarget = (f: Pt) => ev.targets.reduce((a, b) => (dist(f, a) < dist(f, b) ? a : b));
 
   if (ev.style === 'melee') {
+    // each attacking model swings in turn: lunge forward, slash + sparks on the foe, foe recoils
     const n = Math.min(ev.attacks, 30);
+    const spread = Math.min(1400, 250 + n * 60);
     for (let i = 0; i < n; i++) {
       const f = ev.from[i % ev.from.length];
       const t = nearestTarget(f);
       const d = dist(f, t) || 1;
-      const at = { x: t.x - ((t.x - f.x) / d) * t.r, y: t.y - ((t.y - f.y) / d) * t.r };
-      add({ kind: 'spark', from: at, to: at, start: t0 + rand(0, 900), dur: 300, size: rand(0.8, 1.3) });
+      const ux = (t.x - f.x) / d, uy = (t.y - f.y) / d;
+      const at = { x: t.x - ux * t.r, y: t.y - uy * t.r };
+      const st = t0 + (i / n) * spread;
+      A.nudges.push({ id: f.id, dx: ux * 0.45, dy: uy * 0.45, start: st, dur: 280 });
+      A.nudges.push({ id: t.id, dx: ux * 0.18, dy: uy * 0.18, start: st + 120, dur: 200 });
+      add({ kind: 'slash', from: at, to: at, start: st + 90, dur: 260, size: t.r * 1.3, angle: Math.atan2(uy, ux) + rand(-0.6, 0.6) });
+      add({ kind: 'spark', from: at, to: at, start: st + 120, dur: 300, size: rand(0.7, 1.1) });
+      end = Math.max(end, st + 400);
     }
   } else if (ev.style === 'flame') {
     for (const f of ev.from) {
@@ -630,6 +663,27 @@ function drawEffect(g: CanvasRenderingContext2D, e: Effect, k: number, px: numbe
       }
       break;
     }
+    case 'slash': {
+      // a curved blade swoosh sweeping across the target
+      const r = e.size ?? 0.8;
+      const a0 = (e.angle ?? 0) + Math.PI / 2;
+      const sweep = Math.PI * 0.9;
+      const head = a0 - sweep / 2 + sweep * Math.min(1, k * 1.6);
+      const tail = Math.max(a0 - sweep / 2, head - sweep * 0.6);
+      g.globalAlpha = k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4;
+      g.lineCap = 'round';
+      g.strokeStyle = 'rgba(255,255,255,0.35)';
+      g.lineWidth = 0.35;
+      g.beginPath();
+      g.arc(e.from.x, e.from.y, r, tail, head);
+      g.stroke();
+      g.strokeStyle = '#ffffff';
+      g.lineWidth = 0.1;
+      g.beginPath();
+      g.arc(e.from.x, e.from.y, r, tail, head);
+      g.stroke();
+      break;
+    }
     case 'deathRing': {
       g.globalAlpha = 1 - k;
       g.strokeStyle = '#dc2626';
@@ -701,26 +755,62 @@ function drawTerrain(g: CanvasRenderingContext2D, state: GameState, colors: stri
     g.fillText(String(o.id), o.x, o.y + 0.05);
   });
 
-  for (const b of state.map.buildings) {
-    g.fillStyle = '#57534e';
-    g.fillRect(b.x, b.y, b.w, b.h);
-    g.strokeStyle = '#292524';
-    g.lineWidth = 3 * px;
-    g.strokeRect(b.x, b.y, b.w, b.h);
-    g.save();
-    g.beginPath();
-    g.rect(b.x, b.y, b.w, b.h);
-    g.clip();
-    g.strokeStyle = 'rgba(0,0,0,0.25)';
-    g.lineWidth = px;
-    for (let k = -b.h; k < b.w; k += 0.7) line(g, { x: b.x + k, y: b.y }, { x: b.x + k + b.h, y: b.y + b.h });
-    g.restore();
-    g.fillStyle = 'rgba(255,255,255,0.7)';
-    g.font = `${Math.max(0.55, 11 * px)}px sans-serif`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(b.name, b.x + b.w / 2, b.y + b.h / 2, b.w - 0.2);
+  for (const b of state.map.buildings) drawRuin(g, b, px);
+}
+
+/** A ruin: the terrain area (the footprint that matters for the rules) plus broken walls for looks. */
+function drawRuin(g: CanvasRenderingContext2D, b: { x: number; y: number; w: number; h: number; name: string }, px: number) {
+  // footprint
+  g.fillStyle = '#4d4940';
+  g.fillRect(b.x, b.y, b.w, b.h);
+  // rubble specks (deterministic per ruin)
+  let seed = Math.floor(b.x * 73 + b.y * 151);
+  const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+  g.fillStyle = 'rgba(0,0,0,0.25)';
+  for (let i = 0; i < b.w * b.h * 1.2; i++) {
+    const x = b.x + 0.2 + rnd() * (b.w - 0.4), y = b.y + 0.2 + rnd() * (b.h - 0.4);
+    g.fillRect(x, y, 0.12 + rnd() * 0.2, 0.12 + rnd() * 0.2);
   }
+  // terrain-area boundary
+  g.strokeStyle = 'rgba(214,211,209,0.55)';
+  g.setLineDash([0.35, 0.25]);
+  g.lineWidth = 1.5 * px;
+  g.strokeRect(b.x, b.y, b.w, b.h);
+  g.setLineDash([]);
+  // broken L-shaped walls in two opposite corners
+  const t = 0.35;
+  const walls: [number, number, number, number][] = [
+    [b.x, b.y, b.w * 0.65, t], [b.x, b.y, t, b.h * 0.55],
+    [b.x + b.w * 0.45, b.y + b.h - t, b.w * 0.55, t], [b.x + b.w - t, b.y + b.h * 0.5, t, b.h * 0.5],
+  ];
+  for (const [x, y, w, h] of walls) {
+    g.fillStyle = '#8a837a';
+    g.fillRect(x, y, w, h);
+    g.strokeStyle = '#1c1917';
+    g.lineWidth = 1.5 * px;
+    g.strokeRect(x, y, w, h);
+    // jagged broken end
+    g.fillStyle = '#4d4940';
+    if (w > h) g.fillRect(x + w - 0.25, y, 0.25, h * 0.5);
+    else g.fillRect(x, y + h - 0.25, w * 0.5, 0.25);
+  }
+  g.fillStyle = 'rgba(255,255,255,0.55)';
+  g.font = `${Math.max(0.5, 10 * px)}px sans-serif`;
+  g.textAlign = 'center';
+  g.textBaseline = 'bottom';
+  g.fillText(b.name, b.x + b.w / 2, b.y + b.h - 0.45, b.w - 0.6);
+}
+
+/** Dotted cyan outline for units that are Hidden. */
+function drawHiddenMark(g: CanvasRenderingContext2D, p: Pt, r: number, px: number) {
+  g.save();
+  g.strokeStyle = '#67e8f9';
+  g.setLineDash([0.12, 0.18]);
+  g.lineWidth = 1.5 * px;
+  g.beginPath();
+  g.arc(p.x, p.y, r + 0.18, 0, Math.PI * 2);
+  g.stroke();
+  g.restore();
 }
 
 let ringCanvas: HTMLCanvasElement | null = null;

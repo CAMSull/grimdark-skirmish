@@ -3,10 +3,10 @@ import { GREENSKINS, SUPER_MARINES } from '../../data/armies';
 import { RUINED_CITY } from '../../data/maps';
 import { resolveAttacks, saveTarget, woundTarget } from '../combat';
 import {
-  charge, confirmMove, createGame, deployUnit, endPhase, fight, fightableUnits, getUnit, moveModels, shoot,
+  charge, confirmMove, coverFromTerrain, isHidden, createGame, deployUnit, endPhase, fight, fightableUnits, getUnit, moveModels, shoot,
   shootingGroups, startBattle, startMove, validTargets, type Result,
 } from '../game';
-import { segmentIntersectsRect, shortestPath, visibility } from '../geometry';
+import { circleOverlapsRect, segmentIntersectsRect, shortestPath, visibility } from '../geometry';
 import { Dice } from '../rng';
 import type { GameState } from '../types';
 
@@ -23,18 +23,18 @@ describe('wound / save tables', () => {
     expect(woundTarget(4, 5)).toBe(5);
     expect(woundTarget(4, 8)).toBe(6);
   });
-  it('saves with AP, invuln and cover', () => {
-    expect(saveTarget(3, -1, undefined, false)).toBe(4);
-    expect(saveTarget(3, -3, 4, false)).toBe(4);
-    expect(saveTarget(3, 0, undefined, true)).toBe(3); // 3+ save gets no cover vs AP0
-    expect(saveTarget(4, 0, undefined, true)).toBe(3);
-    expect(saveTarget(6, -2, undefined, false)).toBe(7); // no save
+  it('saves with AP and invuln (cover no longer affects saves)', () => {
+    expect(saveTarget(3, -1, undefined)).toBe(4);
+    expect(saveTarget(3, -3, 4)).toBe(4);
+    expect(saveTarget(6, -2, undefined)).toBe(7); // no save
   });
 });
 
 describe('geometry', () => {
   it('segment vs rect', () => {
     const r = { x: 10, y: 10, w: 5, h: 5 };
+    expect(circleOverlapsRect({ x: 9.5, y: 12 }, 0.6, r)).toBe(true);
+    expect(circleOverlapsRect({ x: 9, y: 12 }, 0.6, r)).toBe(false);
     expect(segmentIntersectsRect({ x: 0, y: 12 }, { x: 20, y: 12 }, r)).toBe(true);
     expect(segmentIntersectsRect({ x: 0, y: 0 }, { x: 20, y: 0 }, r)).toBe(false);
   });
@@ -49,6 +49,13 @@ describe('geometry', () => {
     const bld = [{ name: 'x', x: 10, y: 5, w: 2, h: 10 }];
     expect(visibility(m(5, 10), m(17, 10), bld)).toBe('none');
     expect(visibility(m(5, 20), m(17, 20), bld)).toBe('full');
+  });
+  it('you can see into and out of a ruin, but not through one', () => {
+    const m = (x: number, y: number) => ({ id: 'a', name: '', x, y, r: 0.6, wounds: 1, maxWounds: 1, weapons: [], alive: true });
+    const bld = [{ name: 'x', x: 10, y: 5, w: 4, h: 10 }];
+    expect(visibility(m(5, 10), m(11, 10), bld)).not.toBe('none'); // target inside
+    expect(visibility(m(11, 10), m(20, 10), bld)).not.toBe('none'); // shooter inside
+    expect(visibility(m(5, 10), m(20, 10), bld)).toBe('none'); // straight through
   });
 });
 
@@ -143,5 +150,63 @@ describe('full turn flow', () => {
     expect(getUnit(s, b.id).models.filter((m) => m.alive).length).toBeLessThan(before);
     // now the defender strikes back
     expect(fightableUnits(s).map((u) => u.id)).toEqual([b.id]);
+  });
+});
+
+describe('11th edition terrain', () => {
+  const setup = () => {
+    const s = createGame([SUPER_MARINES, GREENSKINS], RUINED_CITY, 5);
+    for (const u of s.units) { u.deployed = true; u.models.forEach((m) => { m.alive = false; }); }
+    const shooters = s.units.find((u) => u.def.id === 'sm-battle-a')!;
+    const target = s.units.find((u) => u.def.id === 'gs-lootas')!;
+    for (const u of [shooters, target]) u.models.forEach((m) => { m.alive = true; });
+    const ruin = s.map.buildings[0];
+    // gunners inside the first ruin, marines in the open below it
+    target.models.forEach((m, i) => { m.x = ruin.x + 1 + i * 1.3; m.y = ruin.y + ruin.h / 2; });
+    shooters.models.forEach((m, i) => { m.x = ruin.x + 1 + i * 1.3; m.y = ruin.y + ruin.h + 6; });
+    s.phase = 'shooting'; s.activePlayer = 0; s.round = 2; s.turnNumber = 3;
+    return { s, shooters, target };
+  };
+
+  it('infantry in ruins get cover (-1 to hit) and are hidden beyond 15"', () => {
+    const { s, shooters, target } = setup();
+    expect(coverFromTerrain(s, target)).toBe(true);
+    expect(isHidden(s, target)).toBe(true);
+    const g = shootingGroups(s, shooters)[0];
+    const t = validTargets(s, shooters, g).find((x) => x.unitId === target.id)!;
+    expect(t.cover).toBe(true);
+    // move the shooters 20" away: hidden target can't be shot
+    shooters.models.forEach((m) => { m.y += 14; });
+    expect(validTargets(s, shooters, g).some((x) => x.unitId === target.id)).toBe(false);
+    // once the gunners have shot recently, they are no longer hidden
+    target.lastShotTurn = s.turnNumber - 1;
+    expect(isHidden(s, target)).toBe(false);
+  });
+
+  it('cover shows up as a hit penalty, not a save bonus', () => {
+    const { s, shooters, target } = setup();
+    shooters.remainedStationary = false; // otherwise Heavy's +1 cancels the cover -1
+    const r = shoot(s, shooters.id, { 'Bolt rifle': target.id });
+    if (!r.ok) throw new Error(r.error);
+    const labels = r.state.lastDice!.groups.map((g) => g.label).join(' | ');
+    expect(labels).toContain('Hit (3+; cover −1)');
+    expect(labels).not.toMatch(/Save \(\d\+, cover/);
+  });
+
+  it('infantry can walk into ruins, vehicles cannot', () => {
+    let s = createGame([SUPER_MARINES, GREENSKINS], RUINED_CITY, 5);
+    for (const u of s.units) { u.deployed = true; u.models.forEach((m, i) => { m.x = 2 + i * 1.5 + (u.owner ? 0 : 0); m.y = u.owner ? 1 : 43; }); }
+    const ruin = s.map.buildings[1];
+    const cap = s.units.find((u) => u.def.id === 'sm-captain')!;
+    const walker = s.units.find((u) => u.def.id === 'sm-walker')!;
+    cap.models[0].x = ruin.x + ruin.w / 2; cap.models[0].y = ruin.y + ruin.h + 3;
+    walker.models[0].x = ruin.x + ruin.w / 2 + 10; walker.models[0].y = ruin.y + ruin.h + 3;
+    s.phase = 'movement'; s.activePlayer = 0; s.round = 1;
+    s = must(startMove(s, cap.id, 'normal'));
+    s = must(moveModels(s, cap.id, [{ id: cap.models[0].id, x: ruin.x + ruin.w / 2, y: ruin.y + ruin.h / 2 }]));
+    s = must(confirmMove(s, cap.id));
+    s = must(startMove(s, walker.id, 'normal'));
+    const r = moveModels(s, walker.id, [{ id: walker.models[0].id, x: ruin.x + ruin.w / 2, y: ruin.y + ruin.h / 2 }]);
+    expect(r.ok).toBe(false);
   });
 });

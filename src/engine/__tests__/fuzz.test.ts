@@ -94,7 +94,7 @@ describe('random full games', () => {
       expect(s.phase).toBe('gameOver');
       fights += s.log.filter((l) => l.text.includes(' attacks ')).length;
       // no model may end up inside a building or overlapping another
-      for (const u of s.units) for (const m of alive(u)) {
+      for (const u of s.units.filter((x) => x.def.keywords.includes('Vehicle'))) for (const m of alive(u)) {
         for (const b of s.map.buildings) {
           const inside = m.x > b.x - m.r + 0.02 && m.x < b.x + b.w + m.r - 0.02 && m.y > b.y - m.r + 0.02 && m.y < b.y + b.h + m.r - 0.02;
           const cornerOk = inside && Math.min(...[[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]]

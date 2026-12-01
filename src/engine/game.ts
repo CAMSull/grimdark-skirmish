@@ -1,6 +1,6 @@
 import { expectedDamage, hasKw, resolveAttacks, type FiringModel } from './combat';
 import {
-  BASE_CONTACT, ENGAGEMENT_RANGE, dist, edgeDist, inflate, pointInRect, shortestPath, visibility, type Pt,
+  BASE_CONTACT, ENGAGEMENT_RANGE, circleOverlapsRect, dist, edgeDist, inflate, pointInRect, shortestPath, visibility, type Pt,
 } from './geometry';
 import { Dice } from './rng';
 import type {
@@ -23,6 +23,7 @@ export const PHASES: Phase[] = ['command', 'movement', 'shooting', 'charge', 'fi
 const OBJECTIVE_RADIUS = 0.79; // 40mm marker
 const OBJECTIVE_RANGE = 3;
 const CHARGE_RANGE = 12;
+export const HIDDEN_RANGE = 15;
 const PILE_IN = 3;
 const EPS = 1e-6;
 
@@ -89,7 +90,7 @@ export function createGame(armies: [ArmyDef, ArmyDef], map: MapDef, seed = Date.
   });
   const s: GameState = {
     map, armies, units, phase: 'deployment', activePlayer: 0, firstPlayer: 0, round: 0, maxRounds: 5,
-    cp: [0, 0], vp: [0, 0], log: [], nextLogId: 1, rngState: seed | 0, deployingPlayer: 1, moveOrigins: {},
+    turnNumber: 0, cp: [0, 0], vp: [0, 0], log: [], nextLogId: 1, rngState: seed | 0, deployingPlayer: 1, moveOrigins: {},
     events: [], nextEventId: 1,
   };
   addLog(s, `Battle on ${map.name}: ${armies[0].faction} vs ${armies[1].faction}. Player 2 deploys first.`);
@@ -111,6 +112,36 @@ export function modelOverlaps(s: GameState, m: Pt & { r: number; id?: string }, 
 
 export function inBuilding(s: GameState, p: Pt, r: number): boolean {
   return s.map.buildings.some((b) => pointInRect(p, inflate(b, r - 0.01)));
+}
+
+/** Infantry (and Beasts, Swarms, Fly) can move through ruins; Vehicles and Monsters can't enter them. */
+export function canEnterRuins(u: UnitState): boolean {
+  if (u.def.keywords.includes('Vehicle') || u.def.keywords.includes('Monster')) return false;
+  return true;
+}
+
+/** Is this spot off-limits to this unit because of terrain? */
+export function terrainBlocks(s: GameState, u: UnitState, p: Pt, r: number): boolean {
+  return !canEnterRuins(u) && inBuilding(s, p, r);
+}
+
+/** Every model in the unit is at least partly within a terrain area. */
+export function inTerrain(s: GameState, u: UnitState): boolean {
+  const ms = alive(u);
+  return ms.length > 0 && ms.every((m) => s.map.buildings.some((b) => circleOverlapsRect(m, m.r, b)));
+}
+
+const coverKeywords = (u: UnitState) => ['Infantry', 'Beast', 'Swarm'].some((k) => u.def.keywords.includes(k as never));
+
+/** Hidden: Infantry/Beasts/Swarms in terrain that didn't shoot this or the previous player turn. */
+export function isHidden(s: GameState, u: UnitState): boolean {
+  if (!coverKeywords(u) || !inTerrain(s, u)) return false;
+  return u.lastShotTurn === undefined || s.turnNumber - u.lastShotTurn > 1;
+}
+
+/** Benefit of cover from being in terrain (line-of-sight cover is worked out per shot). */
+export function coverFromTerrain(s: GameState, u: UnitState): boolean {
+  return coverKeywords(u) && inTerrain(s, u);
 }
 
 export function onBoard(s: GameState, p: Pt, r: number): boolean {
@@ -192,7 +223,7 @@ export function deployUnit(state: GameState, unitId: string, x: number, y: numbe
   const dy = minY < z.y ? z.y - minY : maxY > z.y + z.h ? z.y + z.h - maxY : 0;
   u.models.forEach((m, i) => { m.x = pts[i].x + dx; m.y = pts[i].y + dy; });
   for (const m of u.models) {
-    if (!inZone(s, u.owner, m, m.r) || inBuilding(s, m, m.r) || modelOverlaps(s, m, new Set(u.models.map((x) => x.id))))
+    if (!inZone(s, u.owner, m, m.r) || terrainBlocks(s, u, m, m.r) || modelOverlaps(s, m, new Set(u.models.map((x) => x.id))))
       return fail("Can't deploy there — models would overlap terrain, other units, or leave your zone.");
   }
   u.deployed = true;
@@ -214,14 +245,14 @@ export function moveAllowance(u: UnitState): number {
 
 /** Path from origin for one model, honouring Fly. */
 export function movePath(s: GameState, u: UnitState, from: Pt, to: Pt, r: number) {
-  if (canFly(u)) return { path: [from, to], length: dist(from, to) };
+  if (canFly(u) || canEnterRuins(u)) return { path: [from, to], length: dist(from, to) };
   return shortestPath(from, to, r, s.map.buildings, s.map);
 }
 
 /** Check a proposed new position for one model. Returns an error message or null. */
 export function checkModelPosition(s: GameState, u: UnitState, m: Model, to: Pt, ignore: Set<string>): string | null {
   if (!onBoard(s, to, m.r)) return 'Off the board.';
-  if (inBuilding(s, to, m.r)) return 'Inside a building.';
+  if (terrainBlocks(s, u, to, m.r)) return `${u.def.keywords.includes('Monster') ? 'Monsters' : 'Vehicles'} can't enter ruins.`;
   if (modelOverlaps(s, { ...to, r: m.r, id: m.id }, ignore)) return 'Overlaps another model.';
   if (s.phase === 'deployment') {
     if (!inZone(s, u.owner, to, m.r)) return 'Outside your deployment zone.';
@@ -286,6 +317,7 @@ export function startBattle(state: GameState): Result {
 
 function startTurn(s: GameState) {
   s.phase = 'command';
+  s.turnNumber += 1;
   s.moveOrigins = {};
   s.pendingCharge = undefined;
   s.fight = undefined;
@@ -499,6 +531,7 @@ export function targetInfo(s: GameState, u: UnitState, g: WeaponGroup, target: U
   const tModels = alive(target);
   const firers: FiringModel[] = [];
   const fullyVisible = new Set<string>();
+  const hidden = isHidden(s, target);
   for (const id of g.modelIds) {
     const m = u.models.find((x) => x.id === id)!;
     if (!m.alive) continue;
@@ -508,14 +541,16 @@ export function targetInfo(s: GameState, u: UnitState, g: WeaponGroup, target: U
       if (v === 'none') continue;
       if (v === 'full') fullyVisible.add(t.id);
       const d = edgeDist(m, t);
+      if (hidden && d > HIDDEN_RANGE + EPS) continue; // hidden units can't be shot from beyond 15"
       if (d <= g.weapon.range + EPS) inRange = true;
       if (d <= g.weapon.range / 2 + EPS) half = true;
     }
     if (inRange) firers.push({ model: m, halfRange: half });
   }
   if (!firers.length) return null;
+  // benefit of cover: in terrain (Infantry etc.), or sight partly blocked by terrain
   const obscured = tModels.filter((t) => !fullyVisible.has(t.id)).length;
-  return { unitId: target.id, firers, cover: obscured > tModels.length / 2 };
+  return { unitId: target.id, firers, cover: coverFromTerrain(s, target) || obscured > tModels.length / 2 };
 }
 
 export function validTargets(s: GameState, u: UnitState, g: WeaponGroup): TargetInfo[] {
@@ -561,6 +596,7 @@ export function shoot(state: GameState, unitId: string, assignments: Record<stri
   }
   s.lastDice = { title: `${u.def.name} shooting`, groups: allDice };
   u.shot = true;
+  u.lastShotTurn = s.turnNumber;
   checkWipeout(s);
   return ok(s);
 }
@@ -603,7 +639,7 @@ function autoClose(
   const ms = [...alive(u)].sort((a, b) => nearest(a) - nearest(b));
 
   const legal = (m: Model, p: Pt) =>
-    onBoard(s, p, m.r) && !inBuilding(s, p, m.r) &&
+    onBoard(s, p, m.r) && !terrainBlocks(s, u, p, m.r) &&
     !placed.some((o) => dist(p, o) < m.r + o.r - 0.01) &&
     !otherEnemies.some((o) => dist(p, o) - m.r - o.r <= ENGAGEMENT_RANGE);
   const pathLen = (m: Model, p: Pt) => movePath(s, u, m, p, m.r)?.length ?? Infinity;

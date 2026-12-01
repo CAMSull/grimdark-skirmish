@@ -46,6 +46,13 @@ export function segmentIntersectsRect(a: Pt, b: Pt, r: Rect): boolean {
   return t1 - t0 > 1e-9;
 }
 
+/** Does a circular base overlap (be at least partly within) a rectangle? */
+export function circleOverlapsRect(p: Pt, r: number, rect: Rect): boolean {
+  const cx = Math.max(rect.x, Math.min(p.x, rect.x + rect.w));
+  const cy = Math.max(rect.y, Math.min(p.y, rect.y + rect.h));
+  return Math.hypot(p.x - cx, p.y - cy) < r - 1e-6;
+}
+
 export function lineBlocked(a: Pt, b: Pt, buildings: Rect[]): boolean {
   return buildings.some((bd) => segmentIntersectsRect(a, b, bd));
 }
@@ -65,8 +72,13 @@ function samplePoints(m: Pt & { r: number }, toward: Pt): Pt[] {
 
 export type Visibility = 'none' | 'partial' | 'full';
 
-/** Line of sight between two models. Buildings block; models don't (as in the current edition). */
-export function visibility(from: Model, to: Model, buildings: Building[]): Visibility {
+/**
+ * Line of sight between two models. A ruin's terrain area blocks sight drawn *through* it,
+ * but not into or out of it: an area the observer or the target is (at least partly) within
+ * doesn't block. Models never block sight.
+ */
+export function visibility(from: Model, to: Model, areas: Building[]): Visibility {
+  const buildings = areas.filter((a) => !circleOverlapsRect(from, from.r, a) && !circleOverlapsRect(to, to.r, a));
   if (!lineBlocked(from, to, buildings)) {
     // centre-to-centre clear; check rim lines to decide full vs partial
     const fs = samplePoints(from, to);
